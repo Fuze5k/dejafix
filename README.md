@@ -161,6 +161,11 @@ uv run python -m dejafix.learnings_pack --datapack dejafix-uv-learnings --replay
 The writer endpoint of the Postgres cluster accepts only the address it was built from, and its password lives
 in that one process: a later run rebuilds the cluster.
 
+## Limits
+
+The reviewer's verdict on a draft is recorded but does not yet block or rewrite it. In the local warm run it
+approved 6 of the 20 drafts for recognised issues.
+
 ## Licence
 
 MIT, see `LICENSE`. The uv issues and docs the runs read are not part of this repository.

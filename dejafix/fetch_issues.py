@@ -109,15 +109,27 @@ def main() -> None:
     canonicals = fetch_by_number(owner, name, wanted)
     # A canonical may itself be a duplicate-closed issue we already have.
     canonicals.update({d["number"]: d for d in duplicates if d["number"] in set(links.values())})
+    # The rest of the committed stream (its unrelated tickets are neither duplicates nor canonicals), so
+    # data/stream.json runs from a fresh clone without picking a new stream.
+    stream = CACHE.parent / "stream.json"
+    replayed = json.loads(stream.read_text()) if stream.exists() else {}
+    distractors: dict[int, dict[str, Any]] = {}
+    if replayed.get("repo") == args.repo:
+        have = {d["number"] for d in duplicates} | set(canonicals)
+        distractors = fetch_by_number(
+            owner, name, [t["number"] for t in replayed["tickets"] if t["number"] not in have]
+        )
 
     CACHE.mkdir(parents=True, exist_ok=True)
     out = CACHE / f"{owner}__{name}.json"
-    out.write_text(
-        json.dumps(
-            {"repo": args.repo, "duplicates": duplicates, "links": links, "canonicals": canonicals},
-            indent=1,
-        )
-    )
+    cache = {
+        "repo": args.repo,
+        "duplicates": duplicates,
+        "links": links,
+        "canonicals": canonicals,
+        "distractors": distractors,
+    }
+    out.write_text(json.dumps(cache, indent=1))
     resolved = sum(1 for c in links.values() if c and c in canonicals)
     print(f"{len(duplicates)} duplicates, {resolved} with a canonical issue fetched -> {out}")
 

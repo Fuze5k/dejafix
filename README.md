@@ -47,12 +47,14 @@ DejaFix never posts to GitHub and never contacts the uv maintainers; it only rea
 ```sh
 uv sync
 uv run python -m dejafix.fetch_issues --repo astral-sh/uv   # needs the gh CLI, logged in; writes data/cache/
-uv run python -m dejafix.build_stream                        # picks the scored stream into data/stream.json
 ```
 
-`data/stream.json` holds issue numbers and labels only: `first` (the first time a problem shows up), `repeat` (a
+`data/stream.json` is the scored stream, committed, and everything below runs on it once `fetch_issues` has filled
+`data/cache/`. It holds issue numbers and labels only: `first` (the first time a problem shows up), `repeat` (a
 later issue a maintainer closed as a duplicate of it) and `new` (an unrelated issue the agents must not call a known
-one). The current stream: 41 tickets, 12 first, 21 repeat, 8 new, from 2024-02 to 2026-08.
+one): 41 tickets, 12 first, 21 repeat, 8 new, from 2024-02 to 2026-08. `uv run python -m dejafix.build_stream`
+picks a new stream and overwrites that file; GitHub's history has moved on, so a few tickets would differ from the
+recorded ones.
 
 What this repository holds, and what it leaves on GitHub:
 

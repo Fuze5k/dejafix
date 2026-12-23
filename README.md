@@ -63,7 +63,8 @@ What this repository holds, and what it leaves on GitHub:
   `warm-local.jsonl`, the warm run on the local Meko; `baseline.jsonl`), with the agents' answers (verdict,
   evidence, reasoning, plan, reply), their Meko calls and token counts; `judge.jsonl` and `judge-local.jsonl` with
   the blind grades; `warm.selflearning.json`, Meko Cloud's read of the final datapack; `amp-queries.json`, the
-  Postgres queries below and their answers; `shortfall-check-20907.json`, the before/after of the learning loop. The agents'
+  Postgres queries below and their answers; `shortfall-check-20907.json`, the before/after of the learning loop;
+  `demo-two-tickets.jsonl`, the two-ticket run in the demo video (uv#6794, then uv#11027). The agents'
   text may quote a line of an issue or of the uv docs (the longest verbatim issue quote is 225 characters).
 - Not here: issue bodies, comments and maintainer replies (`fetch_issues` reads them into `data/cache/` with your
   own `gh` login), the uv docs (`load_docs` fetches them at one pinned commit), and the raw agent logs (`runs/`),

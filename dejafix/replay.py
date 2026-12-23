@@ -402,7 +402,9 @@ def main() -> None:
             f"Meko calls by the harness: {meko.calls}, rate-limited {meko.rate_limited}, retried {meko.retried}"
         )
     print(summary(records))
-    print(f"{len(records)} tickets -> {out}; artifact {artifact['content_hash'][:12]}")
+    print(
+        f"{len(records)} tickets -> {out.relative_to(RUNS.parent)}; artifact {artifact['content_hash'][:12]}"
+    )
 
 
 if __name__ == "__main__":

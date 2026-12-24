@@ -1,7 +1,8 @@
 """Grade the replies of the cold crew, the warm crew and the baseline against the uv maintainers' reply.
 
 One Haiku call per ticket sees the three drafts blind (labelled A, B, C in a per-ticket random order)
-with the maintainers' replies on the issue and, for a repeat, on the issue it duplicates.
+with the maintainers' replies on the issue and, for a repeat, on the issue it duplicates. The judge alone sees
+everything the maintainers ever said, later replies included: the same yardstick for every system.
 
 Usage: uv run python -m dejafix.judge --cold results/cold.jsonl --warm results/warm.jsonl \\
     --baseline results/baseline.jsonl --max-tokens 540000
@@ -32,10 +33,10 @@ def load_records(path: Path) -> dict[int, dict[str, Any]]:
 
 def ground_truth(pool: dict[int, Any], number: int, canonical: int | None) -> str:
     """The maintainers' replies on the issue, and on its canonical issue for a repeat."""
-    own = "\n\n---\n\n".join(maintainer_replies(pool[number]))[:MAINTAINER_CHARS]
+    own = "\n\n---\n\n".join(maintainer_replies(pool[number], until=None))[:MAINTAINER_CHARS]
     parts = [f"On this issue:\n{own}"]
     if canonical is not None and canonical in pool:
-        replies = "\n\n---\n\n".join(maintainer_replies(pool[canonical]))[:MAINTAINER_CHARS]
+        replies = "\n\n---\n\n".join(maintainer_replies(pool[canonical], until=None))[:MAINTAINER_CHARS]
         parts.append(f"It was closed as a duplicate of uv#{canonical}. On uv#{canonical}:\n{replies}")
     return "\n\n".join(parts)
 
@@ -86,7 +87,7 @@ def main() -> None:
     failed: list[int] = []
     for number in common:
         base = sources["cold"][number]
-        if not maintainer_replies(pool[number]):
+        if not maintainer_replies(pool[number], until=None):
             print(f"uv#{number}: no maintainer reply, skipped")
             continue
         order = list(SYSTEMS)

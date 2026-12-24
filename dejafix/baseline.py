@@ -1,8 +1,9 @@
 """The context-stuffing baseline: the same tickets without Meko, one call each with everything in the prompt.
 
 The prompt holds all the uv docs (the commit the datapacks hold) and every earlier ticket of the stream
-with the uv maintainers' reply on it: what a crew without shared memory has to carry to reuse past fixes.
-Scored like the replay.
+with the uv maintainers' replies on it by the time the ticket was opened: what a crew without shared memory has
+to carry to reuse past fixes. Scored like the replay. (`results/baseline.jsonl` was recorded before the replies
+were limited by date: its prompts held later replies too, which can only have helped it.)
 
 Usage: uv run python -m dejafix.baseline --tickets 6794,11027 --max-runs 10
 """
@@ -18,7 +19,7 @@ from typing import Any
 from dejafix.agents import RUNS, run_agent
 from dejafix.load_docs import CACHE, DOCS_REF
 from dejafix.replay import issue_number, summary
-from dejafix.tickets import load_links, load_pool, load_stream, maintainer_replies, ticket_text
+from dejafix.tickets import as_of, load_links, load_pool, load_stream, maintainer_replies, ticket_text
 
 DOCS_ROOT = CACHE / "astral-sh__uv-docs" / DOCS_REF
 HISTORY_BODY_CHARS = 400
@@ -33,10 +34,12 @@ def docs_text() -> str:
     return "\n\n<uv-docs>\n" + "\n\n".join(docs) + "\n</uv-docs>"
 
 
-def history_entry(issue: dict[str, Any]) -> str:
-    """An earlier ticket as the baseline sees it: the start of the report and what the maintainers said."""
+def history_entry(issue: dict[str, Any], when: str) -> str:
+    """An earlier ticket as the baseline sees it at `when`: the start of the report and what the maintainers had
+    said by then."""
+    issue = as_of(issue, when)
     body = (issue["body"] or "").strip()[:HISTORY_BODY_CHARS]
-    replies = "\n\n".join(maintainer_replies(issue))[:HISTORY_REPLY_CHARS]
+    replies = "\n\n".join(maintainer_replies(issue, when))[:HISTORY_REPLY_CHARS] or "(none yet)"
     return (
         f"uv issue #{issue['number']} ({issue['createdAt'][:10]}): {issue['title']}\n{body}\n"
         f"Maintainers' reply: {replies}"
@@ -64,8 +67,10 @@ def main() -> None:
     for number in wanted:
         ticket = by_number[number]
         earlier = [pool[n] for n in order[: order.index(number)]]
-        history = "\n\n---\n\n".join(history_entry(issue) for issue in earlier) or "(none yet)"
-        task = f"Earlier issues:\n\n{history}\n\n===\n\nThe new issue:\n\n{ticket_text(pool[number])}"
+        opened = pool[number]["createdAt"]
+        history = "\n\n---\n\n".join(history_entry(issue, opened) for issue in earlier) or "(none yet)"
+        new_issue = ticket_text(as_of(pool[number], opened))
+        task = f"Earlier issues:\n\n{history}\n\n===\n\nThe new issue:\n\n{new_issue}"
         run = run_agent("baseline", task, {}, [], label=f"{number}-baseline", context=docs)
         named = issue_number(run.answer.get("known_issue"))
         known = run.answer.get("verdict") == "known" and named is not None

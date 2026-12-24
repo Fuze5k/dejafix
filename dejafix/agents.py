@@ -3,12 +3,16 @@
 Each run starts in an empty temporary folder with no settings sources but the (empty) project, no
 built-in tools and only its role's Meko tools, so its token count is the agent's own work, not the
 machine's global context. The Meko client token reaches the MCP config through the environment.
+
+The model is pinned, and DEJAFIX_CLAUDE names another Claude Code binary: each release puts its own number of
+tokens around a prompt, so runs that are compared use the same one (2.1.326 for every run in results/).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -16,9 +20,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dejafix.meko import DEFAULT_URL, client_token
+from dejafix.meko import client_token, server_url
 
 RUNS = Path(__file__).resolve().parent.parent / "runs"
+MODEL = "claude-haiku-5-5"
 
 COMMON = """You are part of DejaFix, a support crew for the issue tracker of uv, the Python package manager.
 Every agent of the crew shares one Meko datapack. Its knowledge base holds the uv docs and the crew's
@@ -44,7 +49,7 @@ VERDICT = {"type": "string", "enum": ["known", "docs", "new"]}
 
 ROLES: dict[str, dict[str, Any]] = {
     "triage": {
-        "model": "haiku",
+        "model": MODEL,
         "tools": ["context_search"],
         "schema": _schema(verdict=VERDICT, known_issue=ISSUE, evidence=TEXTS, reasoning=TEXT, plan=TEXT),
         "prompt": """You are the triage agent. Decide what the new issue is, from what Meko returns:
@@ -61,7 +66,7 @@ JSON: {"verdict": "known"|"docs"|"new", "known_issue": <N or null>, "evidence": 
 "reasoning": "<two sentences>", "plan": "<one sentence for the solver>"}""",
     },
     "solver": {
-        "model": "haiku",
+        "model": MODEL,
         "tools": ["context_search", "knowledgebase_search"],
         "schema": _schema(
             reply=TEXT, sources=TEXTS, needs_maintainer={"type": "boolean"}, reasoning=TEXT, plan=TEXT
@@ -75,7 +80,7 @@ JSON: {"reply": "<markdown, under 150 words>", "sources": [<doc sections or uv#N
 "needs_maintainer": true|false, "reasoning": "<two sentences>", "plan": "<what you did>"}""",
     },
     "reviewer": {
-        "model": "haiku",
+        "model": MODEL,
         "tools": [],
         "schema": _schema(
             approved={"type": "boolean"},
@@ -100,7 +105,7 @@ JSON: {"approved": true|false, "problems": [<short>], "learning": "<text or null
     },
     # The context-stuffing baseline: no Meko, one call with the docs and the issue history in the prompt.
     "baseline": {
-        "model": "haiku",
+        "model": MODEL,
         "tools": [],
         "mcp": False,
         "schema": _schema(verdict=VERDICT, known_issue=ISSUE, reply=TEXT, sources=TEXTS, reasoning=TEXT),
@@ -119,7 +124,7 @@ Answer with one JSON object and nothing else:
     },
     # Grades drafted replies against the uv maintainers' real reply: no Meko, no tools.
     "judge": {
-        "model": "haiku",
+        "model": MODEL,
         "tools": [],
         "mcp": False,
         "schema": _schema(
@@ -162,6 +167,7 @@ class AgentRun:
     models: list[str] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
     attempts: int = 1
+    cli: str | None = None
 
     @property
     def tokens(self) -> int:
@@ -171,11 +177,53 @@ class AgentRun:
 def _mcp_config(path: Path) -> Path:
     config = {
         "mcpServers": {
-            "meko": {"type": "http", "url": DEFAULT_URL, "headers": {"Authorization": "Bearer ${MEKO_TOKEN}"}}
+            "meko": {
+                "type": "http",
+                "url": server_url(),
+                "headers": {"Authorization": "Bearer ${MEKO_TOKEN}"},
+            }
         }
     }
     path.write_text(json.dumps(config))
     return path
+
+
+KNOWN_ISSUE = re.compile(r"^Known issue uv#(\d+):")
+
+
+def learnings_found(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """What each search returned, by tool call id: how many chunks, and the crew's learnings among them with
+    their place and distance. The chunks' text stays in the raw log."""
+    found: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.get("type") != "user":
+            continue
+        content = event["message"].get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") != "tool_result":
+                continue
+            reply = block.get("content")
+            text = reply if isinstance(reply, str) else "".join(part.get("text", "") for part in reply or [])
+            try:
+                results = json.loads(json.loads(text)["result"])["results"]
+            except (json.JSONDecodeError, KeyError, TypeError):
+                # An error, or a reply over the CLI's size limit: the agent did not see the chunks either.
+                found[block["tool_use_id"]] = {"error": text[:120]} if "rror" in text[:20] else {}
+                continue
+            chunks = (results.get("knowledge_base") if isinstance(results, dict) else results) or []
+            found[block["tool_use_id"]] = {
+                "chunks": len(chunks),
+                "learnings": [
+                    {
+                        "issue": int(m.group(1)),
+                        "place": place,
+                        "distance": round(chunk.get("distance") or 0, 3),
+                    }
+                    for place, chunk in enumerate(chunks, 1)
+                    if (m := KNOWN_ISSUE.match(chunk.get("chunk_text", "")))
+                ],
+            }
+    return found
 
 
 def _answer(result: dict[str, Any]) -> dict[str, Any]:
@@ -200,16 +248,18 @@ def run_agent(
     label: str,
     tools: list[str] | None = None,
     context: str = "",
+    logs: Path = RUNS,
 ) -> AgentRun:
     """One headless run; `tools` narrows the role's Meko tools (an empty list: none); `context` is
-    appended to the system prompt (the baseline's docs). The usage of a failed attempt counts too."""
+    appended to the system prompt (the baseline's docs); `logs` is where the raw log goes. The usage of a
+    failed attempt counts too."""
     spec = ROLES[role]
     granted = spec["tools"] if tools is None else [t for t in tools if t in spec["tools"]]
     allowed = [f"mcp__meko__{t}" for t in granted]
     blocked = [f"mcp__meko__{t}" for t in all_tools if t not in granted]
     use_meko = spec.get("mcp", True)
     system = (COMMON.format(**ids) + "\n\n" if use_meko else "") + spec["prompt"] + context
-    RUNS.mkdir(exist_ok=True)
+    logs.mkdir(parents=True, exist_ok=True)
     usage = dict.fromkeys(USAGE_KEYS, 0)
     cost = seconds = 0.0
     for attempt in (1, 2):
@@ -218,7 +268,7 @@ def run_agent(
             system_file = Path(cwd) / "system.md"
             system_file.write_text(system)
             args = [
-                "claude", "-p", "--model", spec["model"], "--output-format", "stream-json", "--verbose",
+                os.environ.get("DEJAFIX_CLAUDE", "claude"), "-p", "--model", spec["model"], "--output-format", "stream-json", "--verbose",
                 "--system-prompt-file", str(system_file), "--tools", "", "--strict-mcp-config",
                 "--setting-sources", "project", "--no-session-persistence", "--disable-slash-commands",
                 "--json-schema", json.dumps(spec["schema"]),
@@ -229,7 +279,7 @@ def run_agent(
                 args += ["--allowedTools", ",".join(allowed)]
             if blocked:
                 args += ["--disallowedTools", ",".join(blocked)]
-            env = {**os.environ, "ENABLE_TOOL_SEARCH": "false"}
+            env = {**os.environ, "ENABLE_TOOL_SEARCH": "false", "DISABLE_AUTOUPDATER": "1"}
             if use_meko:
                 env["MEKO_TOKEN"] = client_token()
             started = time.monotonic()
@@ -243,10 +293,10 @@ def run_agent(
             usage[key] += (result or {}).get("usage", {}).get(key, 0)
         cost += (result or {}).get("total_cost_usd", 0.0)
         if attempt == 1 and result is not None and result.get("subtype") == SCHEMA_FAILED:
-            (RUNS / f"{label}-failed.jsonl").write_text(proc.stdout)
+            (logs / f"{label}-failed.jsonl").write_text(proc.stdout)
             continue
         break
-    (RUNS / f"{label}.jsonl").write_text(proc.stdout)
+    (logs / f"{label}.jsonl").write_text(proc.stdout)
     if proc.returncode != 0 or result is None or result.get("is_error"):
         raise RuntimeError(
             f"{label}: claude exit {proc.returncode}: {proc.stderr[-500:]} {str(result)[:500]}"
@@ -259,7 +309,8 @@ def run_agent(
         for block in e["message"].get("content", [])
         if block.get("type") == "tool_use" and block.get("name", "").startswith("mcp__meko__")
     ]
-    # What each Meko call asked for, without the ids every call repeats.
+    found = learnings_found(events)
+    # What each Meko call asked for, without the ids every call repeats, and which learnings it returned.
     calls = [
         {"tool": u["name"].removeprefix("mcp__meko__")}
         | {
@@ -267,6 +318,7 @@ def run_agent(
             for k, v in u.get("input", {}).items()
             if k not in ("datapack_id", "conversation_id", "agent_id")
         }
+        | {"found": found.get(u["id"], {})}
         for u in uses
     ]
     return AgentRun(
@@ -281,4 +333,5 @@ def run_agent(
         models=sorted(result.get("modelUsage", {})),
         calls=calls,
         attempts=attempt,
+        cli=next((e["claude_code_version"] for e in events if e.get("claude_code_version")), None),
     )

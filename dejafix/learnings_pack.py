@@ -20,7 +20,7 @@ from typing import Any
 
 from dejafix.load_docs import STATE, conversation, document_state, ensure_datapack
 from dejafix.meko import Meko, MekoError, on_cloud
-from dejafix.replay import KNOWN_PREFIX, LEARNING_PREFIX
+from dejafix.memory import KNOWN_PREFIX, LEARNING_PREFIX, saved_learnings
 
 AGENT = "dejafix_publisher"
 REPO_URL = "https://github.com/Fuze5k/dejafix"
@@ -42,10 +42,11 @@ def learning_documents(records: list[dict[str, Any]]) -> dict[str, str]:
     paragraph: Meko Cloud splits a document at blank lines, and a source line alone would be a chunk of its own."""
     documents: dict[str, str] = {}
     for record in records:
-        if not record.get("learning"):
+        if not (versions := saved_learnings(record)):
             continue
-        filed_under, reported_as = record["learning_filed_under"], record["ticket"]
-        body = KNOWN_PREFIX.sub("", record["learning"].strip(), count=1)
+        newest = versions[-1]
+        filed_under, reported_as = newest["filed_under"], newest["reported_as"]
+        body = KNOWN_PREFIX.sub("", newest["learning"].strip(), count=1)
         if reported_as != filed_under:
             body = f"(also reported as uv#{reported_as}) {body}"
         name = f"uv-{filed_under}-learning-from-uv-{reported_as}.txt"

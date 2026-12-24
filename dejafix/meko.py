@@ -46,6 +46,11 @@ def client_token() -> str:
     return token
 
 
+def server_url() -> str:
+    """The MCP address of the Meko in use: the one of the data folder MEKO_HOME names (`~/.meko` without it)."""
+    return _token_info().get("url") or DEFAULT_URL
+
+
 def cloud_linked() -> bool:
     """Whether this Meko is linked to Meko Cloud: then new datapacks are made there (`meko cloud-link`)."""
     return bool(_token_info().get("cloud", {}).get("linked"))
@@ -66,8 +71,8 @@ def on_cloud(meko: Meko, datapack_id: str, conversation_id: str) -> bool:
 
 
 class Meko:
-    def __init__(self, url: str = DEFAULT_URL, timeout: float = 120.0) -> None:
-        self.url = url
+    def __init__(self, url: str | None = None, timeout: float = 120.0) -> None:
+        self.url = url or server_url()
         self._ids = itertools.count(1)
         self.calls = 0
         self.rate_limited = 0

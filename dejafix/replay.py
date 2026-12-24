@@ -1,14 +1,20 @@
-"""Replay tickets through the crew on one Meko datapack and record what each agent cost.
+"""Replay old issues through the crew in the order in which things really happened, and record what it cost.
 
-Per ticket: triage searches Meko; the solver drafts a reply (reusing a known fix, or from the docs);
-the reviewer checks it. A ticket that was not a known issue goes to the maintainer step: the uv
-maintainers' real reply is the human decision, the reviewer writes the learning from it, and only
-then is it saved (memory_add) and promoted into the datapack's collective memory (memory_promote).
+Two kinds of events, in date order (`tickets.timeline`):
+
+- an issue was opened: triage searches Meko; the solver drafts a reply (reusing a known fix, or from the docs);
+  when the fix was known, the reviewer checks the draft against it;
+- its maintainers answered: for an issue the crew did not know, their reply is the human decision. The reviewer
+  checks the draft against it and writes the learning, which is saved (memory_add) and promoted into the
+  datapack's collective memory (memory_promote). When they answer again, the learning is updated.
+
+So an issue opened before its problem was ever answered finds nothing in memory, as it would have on that day.
 Agents only read Meko; every write is the pipeline's, after review.
 
 Memory off (the cold run): no learning is looked up or saved, so every ticket takes the full path.
 
-Usage: uv run python -m dejafix.replay --datapack dejafix-uv --tickets 6794:full,11300:triage --max-runs 10
+Usage: uv run python -m dejafix.replay --datapack dejafix-uv --tickets all --max-runs 160
+       uv run python -m dejafix.replay --datapack dejafix-uv --tickets 6794:full,11300:triage --max-runs 10
 """
 
 from __future__ import annotations
@@ -17,7 +23,7 @@ import argparse
 import base64
 import json
 import re
-import tempfile
+import sys
 import time
 from collections import defaultdict
 from dataclasses import asdict
@@ -25,16 +31,25 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from dejafix.agents import RUNS, AgentRun, run_agent
-from dejafix.load_docs import document_state, loaded_datapack
+from dejafix.agents import RUNS, run_agent
+from dejafix.load_docs import loaded_datapack
 from dejafix.meko import Meko
-from dejafix.tickets import load_links, load_pool, load_stream, maintainer_replies, ticket_text
-
-LEARNING_PREFIX = "Known issue uv#{}:"
-KNOWN_PREFIX = re.compile(r"^Known issue uv#\d+:\s*")
+from dejafix.memory import CollectiveMemory, learning_text
+from dejafix.tickets import (
+    Event,
+    as_of,
+    known_before,
+    link_as_of,
+    load_links,
+    load_pool,
+    load_stream,
+    maintainer_replies,
+    ticket_text,
+    timeline,
+)
 
 MAINTAINER_CHARS = 3000
-LEARNING_INDEX_TIMEOUT = 600  # seconds for Meko Cloud to index a learning filed as a document
+RETRY_WAIT = 30  # seconds before an event that failed is tried once more
 
 
 def issue_number(value: Any) -> int | None:
@@ -43,65 +58,48 @@ def issue_number(value: Any) -> int | None:
     return int(digits) if digits else None
 
 
+class State:
+    """What the replay has done, on disk after every step: a run that stops goes on from there, and no agent
+    answers the same question twice."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.path = folder / "state.json"
+        saved = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.done: list[str] = saved.get("done", [])
+        self.runs: dict[str, dict[str, Any]] = saved.get("runs", {})
+        self.saved: dict[str, str] = saved.get("saved", {})
+        self.ranks: dict[str, list[int | None]] = saved.get("ranks", {})
+        self.records: dict[int, dict[str, Any]] = {int(k): v for k, v in saved.get("records", {}).items()}
+        self.failures: list[dict[str, str]] = saved.get("failures", [])
+
+    def write(self) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        keys = ("done", "runs", "saved", "ranks", "records", "failures")
+        part = self.path.with_suffix(".part")
+        part.write_text(json.dumps({k: getattr(self, k) for k in keys}))
+        part.replace(self.path)
+
+
 class Crew:
+    """The three agents on one datapack. It is given each issue only as it stood at the event's time."""
+
     def __init__(
-        self, meko: Meko, datapack_id: str, max_runs: int, links: dict[int, int], *, memory: bool, cloud: bool
+        self, meko: Meko, datapack_id: str, max_runs: int, *, memory: bool, cloud: bool, state: State
     ) -> None:
         self.meko = meko
         self.datapack_id = datapack_id
         self.cloud = cloud
         self.runs_left = max_runs
-        self.links = links
         self.memory = memory
+        self.collective = CollectiveMemory(meko, cloud=cloud)
+        self.state = state
         self.tools = [t["name"] for t in meko.tools()]
-
-    def _metadata(self, metadata: dict[str, Any]) -> dict[str, Any] | str:
-        """Meko Cloud takes metadata as a JSON string; the local Meko takes the object."""
-        return json.dumps(metadata) if self.cloud else metadata
-
-    def cluster(self, number: int | None) -> int | None:
-        """The canonical issue a maintainer closed this one as a duplicate of (itself when none)."""
-        return None if number is None else self.links.get(number, number)
 
     def _harness_ids(self) -> dict[str, str]:
         ids = {"datapack_id": self.datapack_id, "agent_id": "dejafix_harness"}
         ids["conversation_id"] = self._conversation("dejafix_harness", 0, "Replay reports")
         return ids
-
-    def learning_of(self, issue: int) -> str | None:
-        """The approved learnings saved for `issue` (the first one, then other reports of it), from the
-        datapack's collective memory."""
-        ids, by_id, page, pages = self._harness_ids(), {}, 1, 1
-        # Meko Cloud pages the list (page_size up to 100). The local Meko, while linked to Meko Cloud, answers
-        # page 1 of 20 whatever page is asked (checked 2026-11-23): a page with nothing new ends the loop.
-        while page <= pages:
-            reply = self.meko.call("memory_get_all", **ids, promoted=True, page=page, page_size=100)
-            new = {m["id"]: m for m in reply["promoted_memories"] if m["id"] not in by_id}
-            if not new:
-                break
-            by_id |= new
-            page, pages = page + 1, reply.get("total_pages", 1)
-        promoted = list(by_id.values())
-        prefix = LEARNING_PREFIX.format(issue)
-        texts = [m["data"] for m in sorted(promoted, key=lambda m: m.get("created_at") or "")]
-        found = [t for t in texts if t.startswith(prefix)]
-        return "\n\n".join(found) or None
-
-    def learning_ranks(self, issue: int, queries: list[str]) -> list[int | None]:
-        """Where a learning of `issue` ranks in the knowledge-base results of each query (None: absent)."""
-        prefix = LEARNING_PREFIX.format(issue)
-        ranks: list[int | None] = []
-        for query in queries:
-            found = (
-                self.meko.call(
-                    "context_search", **self._harness_ids(), query=query, force_source="knowledge_base"
-                )["results"]["knowledge_base"]
-                or []
-            )
-            ranks.append(
-                next((i for i, hit in enumerate(found, 1) if hit["chunk_text"].startswith(prefix)), None)
-            )
-        return ranks
 
     def _conversation(self, agent_id: str, number: int, title: str) -> str:
         return self.meko.call(
@@ -112,24 +110,32 @@ class Crew:
             title=title,
         )["id"]
 
-    def _run(
-        self, role: str, number: int, task: str, tools: list[str] | None = None
-    ) -> tuple[AgentRun, dict[str, str]]:
-        if self.runs_left <= 0:
-            raise RuntimeError("run budget spent")
-        self.runs_left -= 1
+    def _ids(self, role: str, number: int) -> dict[str, str]:
         agent_id = f"{role}_agent"
-        ids = {
+        return {
             "datapack_id": self.datapack_id,
             "agent_id": agent_id,
             "conversation_id": self._conversation(agent_id, number, f"uv#{number} {role}"),
         }
-        run = run_agent(role, task, ids, self.tools, label=f"{number}-{role}", tools=tools)
+
+    def _run(
+        self, role: str, number: int, at: str, task: str, tools: list[str] | None = None, label: str = ""
+    ) -> dict[str, Any]:
+        """One agent's turn on a ticket, saved as a turn of its Meko conversation."""
+        label = label or f"{number}-{role}"
+        if label in self.state.runs:
+            return self.state.runs[label]
+        if self.runs_left <= 0:
+            raise SystemExit("run budget spent")
+        self.runs_left -= 1
+        ids = self._ids(role, number)
+        run = run_agent(role, task, ids, self.tools, label=label, tools=tools, logs=self.state.folder)
         metadata = {
             "model": run.models,
             "usage": run.usage,
             "tool_calls": run.tool_calls,
             "seconds": run.seconds,
+            "replayed_at": at,
         }
         plan = str(run.answer.get("plan") or "")
         message = self.meko.call(
@@ -140,8 +146,8 @@ class Crew:
             reasoning=str(run.answer.get("reasoning", "")),
             # Meko Cloud takes the plan as a list of sentences; the local Meko takes a string.
             plan=([plan] if plan else None) if self.cloud else plan,
-            metadata=self._metadata(metadata),
-            seed=f"{number}-{role}",
+            metadata=self.collective.metadata(metadata),
+            seed=label,
         )
         if self.cloud:
             # Meko Cloud keeps a trace per conversation: the agent's model spend goes on it, per turn.
@@ -156,131 +162,134 @@ class Crew:
                 output_tokens=run.usage["output_tokens"],
                 message_id=message["message_id"],
             )
-        return run, ids
+        self.state.runs[label] = asdict(run) | {"tokens": run.tokens}
+        self.state.write()
+        return self.state.runs[label]
 
-    def handle(self, ticket: dict[str, Any], issue: dict[str, Any], steps: str) -> dict[str, Any]:
+    def opened(self, issue: dict[str, Any], at: str, steps: str = "full") -> dict[str, Any]:
+        """An issue comes in: triage, a draft, and for a known issue the review against its learning."""
         number = issue["number"]
-        text = ticket_text(issue)
-        runs: list[AgentRun] = []
-        triage, _ = self._run("triage", number, text)
-        runs.append(triage)
-        named = issue_number(triage.answer.get("known_issue"))
-        claims_known = triage.answer.get("verdict") == "known" and named is not None
-        learning = self.learning_of(named) if self.memory and claims_known else None
-        known = learning is not None
+        text = ticket_text(as_of(issue, at))
+        triage = self._run("triage", number, at, text)
+        runs = [triage]
+        named = issue_number(triage["answer"].get("known_issue"))
+        claims_known = triage["answer"].get("verdict") == "known" and named is not None
+        used = (
+            self.collective.learnings_of(named, self._harness_ids()) if self.memory and claims_known else []
+        )
+        learning = "\n\n".join(item.text for item in used)
         record: dict[str, Any] = {
             "ticket": number,
             "memory": self.memory,
-            "stream_role": ticket["role"],
-            "expect": ticket.get("expect"),
+            "opened_at": at,
+            "triage": {k: triage["answer"].get(k) for k in ("verdict", "known_issue")}
+            | {"learning_found": bool(used)},
+            # Which learnings the crew answered from, and which issue's maintainers they were written from.
+            "learnings_used": [{"memory_id": u.memory_id, "from_ticket": u.reported_as} for u in used],
         }
-        record["triage"] = {k: triage.answer.get(k) for k in ("verdict", "known_issue")}
-        record["triage"]["learning_found"] = known
-        if ticket["role"] == "repeat":
-            # Right when the named issue is in the expected cluster; exact when it is the canonical itself.
-            record["correct"] = known and self.cluster(named) == ticket["expect"]
-            record["exact"] = known and named == ticket["expect"]
-        else:
-            record["correct"] = not known
-
         if steps == "full":
-            if known:
+            if used:
                 solver_task = f"{text}\n\nKnown issue's learning:\n{learning}"
-                solver, _ = self._run("solver", number, solver_task, tools=[])
+                solver = self._run("solver", number, at, solver_task, tools=[])
             else:
-                solver_task = f"{text}\n\nTriage result:\n{json.dumps(triage.answer)}"
-                solver, _ = self._run("solver", number, solver_task)
+                solver_task = f"{text}\n\nTriage result:\n{json.dumps(triage['answer'])}"
+                solver = self._run("solver", number, at, solver_task)
             runs.append(solver)
-            review_task = f"{text}\n\nSolver's draft:\n{json.dumps(solver.answer)}"
-            if known:
-                review_task += f"\n\nThe approved learning it reuses:\n{learning}"
-            else:
-                replies = "\n\n---\n\n".join(maintainer_replies(issue))[:MAINTAINER_CHARS]
-                review_task += f"\n\nThe uv maintainers' reply on this issue (the final word):\n{replies}"
-            reviewer, reviewer_ids = self._run("reviewer", number, review_task)
-            runs.append(reviewer)
-            record["reply"] = solver.answer.get("reply")
-            record["approved"] = reviewer.answer.get("approved")
-            new_learning = reviewer.answer.get("learning")
-            if self.memory and not known and new_learning:
-                # The maintainer's duplicate link comes after the crew answered: it is the human correction.
-                # A miss of a known issue (a shortfall) is filed under that issue, so the next report
-                # worded like this one finds it; the triage's own queries, run again, show the gain.
-                canonical = self.links.get(number)
-                shortfall = canonical is not None and self.learning_of(canonical) is not None
-                queries = [c["query"] for c in triage.calls if c["tool"] == "context_search"]
-                before = self.learning_ranks(canonical, queries) if shortfall else None
-                filed_under = canonical if canonical is not None else number
-                record["learning"] = new_learning
-                record["learning_filed_under"] = filed_under
-                record["learning_id"] = self._save_learning(
-                    filed_under, new_learning, reviewer_ids, reported_as=number
+            record["reply"] = solver["answer"].get("reply")
+            record["maintainer_needed"] = not used
+            if used:
+                review_task = (
+                    f"{text}\n\nSolver's draft:\n{json.dumps(solver['answer'])}"
+                    f"\n\nThe approved learning it reuses:\n{learning}"
                 )
-                if shortfall:
-                    record["shortfall"] = {
-                        "canonical": canonical,
-                        "queries": queries,
-                        "rank_before": before,
-                        "rank_after": self.learning_ranks(canonical, queries),
-                    }
-                    if self.cloud:
-                        record["shortfall"]["selflearning"] = self.verify_searches(queries)
-            record["maintainer_needed"] = not known
-        record["runs"] = [asdict(r) | {"tokens": r.tokens} for r in runs]
+                reviewer = self._run("reviewer", number, at, review_task)
+                runs.append(reviewer)
+                record["approved"] = reviewer["answer"].get("approved")
+        record["runs"] = runs
         return record
 
-    def _save_learning(self, number: int, learning: str, ids: dict[str, str], reported_as: int) -> str:
-        """The maintainer's reply is the approval: save it as a learning, promote it into collective memory.
-
-        The learning is filed under the issue GitHub's duplicate links point at: its own, or the one the
-        maintainer closed it against (then it is another report of that issue). The pipeline sets the
-        number, not the model; a tracking issue the maintainer only named stays in the text."""
-        body = KNOWN_PREFIX.sub("", learning.strip(), count=1)
-        alias = reported_as != number
-        if alias:
-            body = f"(also reported as uv#{reported_as}) {body}"
-        added = self.meko.call(
-            "memory_add",
-            **ids,
-            text=f"{LEARNING_PREFIX.format(number)} {body}",
-            metadata=self._metadata(
-                {
-                    "issue": number,
-                    "reported_as": reported_as,
-                    "kind": "known_issue_report" if alias else "known_issue",
-                    "approved_by": "maintainer",
+    def replied(self, issue: dict[str, Any], at: str, record: dict[str, Any]) -> bool:
+        """The maintainers answered an issue the crew did not know: the review against their words so far, and
+        the learning saved from them. False when there is nothing to do."""
+        if not record.get("maintainer_needed"):
+            return False
+        number = issue["number"]
+        past = as_of(issue, at)
+        replies = "\n\n---\n\n".join(maintainer_replies(past, at))[:MAINTAINER_CHARS]
+        link = link_as_of(issue, at)
+        seen = record.get("answer_seen")
+        if not replies or seen == [replies, link] or (seen and not self.memory):
+            return False
+        first = seen is None
+        solver = next(r for r in record["runs"] if r["role"] == "solver")
+        task = (
+            f"{ticket_text(past)}\n\nSolver's draft:\n{json.dumps(solver['answer'])}"
+            f"\n\nThe uv maintainers' reply on this issue (the final word):\n{replies}"
+        )
+        label = f"{number}-reviewer" if first else f"{number}-reviewer-{at.replace(':', '')}"
+        reviewer = self._run("reviewer", number, at, task, label=label)
+        learning = reviewer["answer"].get("learning")
+        filed_under = link or number
+        note: dict[str, Any] = {}
+        if self.memory and learning:
+            note = {
+                "learning": learning,
+                "learning_filed_under": filed_under,
+                # The date of the newest maintainers' words in it: nothing opened before this could know it.
+                "learning_answered_at": at,
+            }
+            triage = next(r for r in record["runs"] if r["role"] == "triage")
+            queries = [c["query"] for c in triage["calls"] if c["tool"] == "context_search"]
+            ids = self._harness_ids()
+            # The maintainers' duplicate link comes after the crew answered: it is the human correction. A miss
+            # of an issue the memory had (a shortfall) is filed under that issue, so the next report worded like
+            # this one finds it; the triage's own searches, run again, show the gain.
+            missed = first and link is not None and label not in self.state.saved
+            if missed and self.collective.learnings_of(link, ids):
+                self.state.ranks[label] = self.collective.ranks(link, queries, ids)
+            shortfall = label in self.state.ranks
+            note["learning_id"] = self._save(label, filed_under, learning, number, at, None if first else at)
+            if shortfall:
+                note["shortfall"] = {
+                    "canonical": link,
+                    "queries": queries,
+                    "rank_before": self.state.ranks[label],
+                    "rank_after": self.collective.ranks(link, queries, ids),
                 }
-            ),
-        )
-        memory_id = added["results"][0]["id"]
-        promoted = self.meko.call(
-            "memory_promote", **(ids | {"agent_id": "maintainer"}), memory_ids=[memory_id]
-        )
-        if memory_id not in promoted.get("inserted_ids", []) + promoted.get("updated_ids", []):
-            raise RuntimeError(f"uv#{number}: promotion of {memory_id} failed: {promoted}")
-        if self.cloud:
-            self._file_as_document(f"{LEARNING_PREFIX.format(number)} {body}", memory_id, ids)
-        return memory_id
+                if self.cloud:
+                    note["shortfall"]["selflearning"] = self.verify_searches(queries)
+        if first:
+            record |= note
+            record["answered_at"] = at
+            record["approved"] = reviewer["answer"].get("approved")
+            record["runs"].append(reviewer)
+        else:
+            record.setdefault("updates", []).append({"at": at, "run": reviewer} | note)
+        record["answer_seen"] = [replies, link]
+        return True
 
-    def _file_as_document(self, text: str, memory_id: str, ids: dict[str, str]) -> None:
-        """Meko Cloud puts a promoted memory into the knowledge base without a usable vector (its distance to
-        any query, even its own text, is ~0.99; checked 2026-11-23), so context_search's knowledge-base cutoff
-        drops it and only a keyword match finds it. The same text filed as a knowledge-base document is
-        embedded like the docs. Plain text: Meko Cloud makes no chunk from a Markdown file without a heading,
-        and a .txt file is one chunk with the text as it is. The next ticket starts once it is indexed."""
-        with tempfile.TemporaryDirectory(prefix="dejafix-learning-") as tmp:
-            path = Path(tmp) / f"learning-{memory_id}.txt"
-            path.write_text(text + "\n")
-            key = self.meko.call("knowledgebase_upload_file", **ids, path=str(path))["document_key"]
-            deadline = time.monotonic() + LEARNING_INDEX_TIMEOUT
-            while True:
-                status = self.meko.call("knowledgebase_document_status", **ids, document_key=key)
-                state, chunks = document_state(status)
-                if state == "COMPLETED" and chunks:
-                    return
-                if state in ("COMPLETED", "FAILED") or time.monotonic() > deadline:
-                    raise RuntimeError(f"learning {memory_id}: document {key} {state}, {chunks} chunks")
-                time.sleep(5)
+    def _save(
+        self, label: str, filed_under: int, learning: str, reported_as: int, at: str, updated: str | None
+    ) -> str:
+        """The maintainers' reply is the approval: save the learning and promote it into collective memory.
+
+        It is filed under the issue the maintainers' duplicate link points at: its own, or the one they closed
+        it against (then it is another report of that issue)."""
+        text = learning_text(filed_under, reported_as, learning, updated)
+        ids = self._ids("reviewer", reported_as)
+        if label not in self.state.saved:
+            metadata = {
+                "issue": filed_under,
+                "reported_as": reported_as,
+                "kind": "known_issue" if filed_under == reported_as else "known_issue_report",
+                "approved_by": "maintainer",
+                "answered_at": at,
+            }
+            self.state.saved[label] = self.collective.save(text, metadata, ids)
+            self.state.write()
+        if self.cloud:
+            self.collective.file_as_document(text, self.state.saved[label], ids)
+        return self.state.saved[label]
 
     def verify_searches(self, queries: list[str]) -> list[dict[str, Any]]:
         """Meko Cloud's own replay of the triage's searches now that the learning is filed: its band before
@@ -306,17 +315,41 @@ class Crew:
         )
 
     def save_report(self, records: list[dict[str, Any]], name: str) -> dict[str, Any]:
-        conversation_id = self._conversation("dejafix_harness", 0, "Replay reports")
+        ids = self._harness_ids()
         payload = json.dumps(records, indent=1).encode()
         return self.meko.call(
             "artifact_put",
-            datapack_id=self.datapack_id,
-            conversation_id=conversation_id,
-            agent_id="dejafix_harness",
+            **ids,
             filename=name,
             content_type="application/json",
             content_base64=base64.b64encode(payload).decode(),
         )
+
+
+def score(
+    record: dict[str, Any],
+    ticket: dict[str, Any],
+    stream: list[dict[str, Any]],
+    pool: dict[int, dict[str, Any]],
+    links: dict[int, int],
+) -> None:
+    """Grade the triage against GitHub's own record. The crew never sees this."""
+    record["stream_role"] = ticket["role"]
+    record["expect"] = ticket.get("expect")
+    named = issue_number(record["triage"]["known_issue"])
+    known = record["triage"]["learning_found"]
+    if ticket["role"] == "repeat":
+        # Right when the named issue is in the expected cluster; exact when it is the canonical itself.
+        record["correct"] = known and links.get(named, named) == ticket["expect"]
+        record["exact"] = known and named == ticket["expect"]
+        record["memory_could_hold"] = known_before(ticket, stream, pool)
+    else:
+        record["correct"] = not known
+
+
+def all_runs(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every agent run a ticket cost, the later updates of its learning included."""
+    return [*record["runs"], *(update["run"] for update in record.get("updates", []))]
 
 
 def summary(records: list[dict[str, Any]]) -> str:
@@ -325,19 +358,29 @@ def summary(records: list[dict[str, Any]]) -> str:
     for record in records:
         for run in record["runs"]:
             per_role[run["role"]].append(run)
+        per_role["reviewer, updates"] += [update["run"] for update in record.get("updates", [])]
     lines = []
     for role, runs in per_role.items():
-        tokens = sum(r["tokens"] for r in runs)
-        cost = sum(r["cost_usd"] for r in runs)
-        lines.append(
-            f"{role}: {len(runs)} runs, {tokens / 1000:.1f}k tokens (avg {tokens / len(runs) / 1000:.1f}k), ${cost:.4f}"
-        )
+        if runs:
+            tokens = sum(r["tokens"] for r in runs)
+            cost = sum(r["cost_usd"] for r in runs)
+            average = tokens / len(runs) / 1000
+            lines.append(
+                f"{role}: {len(runs)} runs, {tokens / 1000:.1f}k tokens (avg {average:.1f}k), ${cost:.4f}"
+            )
     for kind in ("first", "repeat", "new"):
         group = [r for r in records if r["stream_role"] == kind]
         if group:
             right = sum(bool(r["correct"]) for r in group)
             exact = f", exact {sum(bool(r.get('exact')) for r in group)}" if kind == "repeat" else ""
             lines.append(f"{kind}: {right}/{len(group)} right{exact}")
+    for had in ("answer", "link", "nothing"):
+        group = [r for r in records if r.get("memory_could_hold") == had]
+        if group:
+            found = [r["ticket"] for r in group if r["correct"]]
+            lines.append(
+                f"  repeats opened when memory could hold {had}: {len(found)}/{len(group)} recognised"
+            )
     calls = [c for runs in per_role.values() for r in runs for c in r["calls"]]
     loose = sum(c.get("force_source") != "knowledge_base" for c in calls if c["tool"] == "context_search")
     lines.append(f"Meko calls: {len(calls)}, context_search without force_source=knowledge_base: {loose}")
@@ -349,50 +392,82 @@ def summary(records: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def handle(
+    crew: Crew, event: Event, pool: dict[int, dict[str, Any]], steps: dict[int, str]
+) -> dict[str, Any] | None:
+    """One event. Returns the ticket's record when the event changed it."""
+    records, issue = crew.state.records, pool[event.number]
+    if event.kind == "opened":
+        records[event.number] = crew.opened(issue, event.at, steps[event.number])
+        return records[event.number]
+    record = records[event.number]
+    return record if crew.replied(issue, event.at, record) else None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--datapack", default="dejafix-uv")
     parser.add_argument("--memory", choices=("on", "off"), default="on")
-    parser.add_argument("--tickets", required=True, help="number:full|triage, comma-separated, in order")
+    parser.add_argument(
+        "--tickets",
+        required=True,
+        help="`all`, or number:full|triage, comma-separated; replayed in date order",
+    )
     parser.add_argument("--max-runs", type=int, default=10)
-    parser.add_argument("--max-tokens", type=int, help="stop after the ticket that takes the batch past this")
+    parser.add_argument("--max-tokens", type=int, help="stop after the event that takes the batch past this")
+    parser.add_argument("--resume", type=Path, help="the folder of a run that stopped: go on from there")
     args = parser.parse_args()
-    plan = [(int(n), steps) for n, steps in (item.split(":") for item in args.tickets.split(","))]
-    stream = {t["number"]: t for t in load_stream()}
+    stream = load_stream()
+    if args.tickets == "all":
+        steps = {t["number"]: "full" for t in stream}
+    else:
+        steps = {int(n): how for n, how in (item.split(":") for item in args.tickets.split(","))}
+    tickets = {t["number"]: t for t in stream}
     pool = load_pool()
     links = load_links()
     datapack = loaded_datapack(args.datapack)
-    datapack_id = datapack["datapack_id"]
     cloud = datapack.get("where") == "cloud"
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    out = RUNS / f"replay-{args.datapack}-{args.memory}-{stamp}.jsonl"
-    records = []
+    state = State(args.resume or RUNS / f"replay-{args.datapack}-{args.memory}-{stamp}")
     with Meko() as meko:
-        crew = Crew(meko, datapack_id, args.max_runs, links, memory=args.memory == "on", cloud=cloud)
-        failures = 0
-        for number, steps in plan:
-            try:
-                record = crew.handle(stream[number], pool[number], steps)
-            except (RuntimeError, TypeError) as exc:
-                # One agent's failure costs its ticket, not the batch; two in a row stop it.
-                failures += 1
-                print(f"ERROR uv#{number}: {exc}")
-                if failures >= 2:
-                    print("STOPPED: two tickets in a row failed")
-                    break
+        crew = Crew(
+            meko, datapack["datapack_id"], args.max_runs, memory=args.memory == "on", cloud=cloud, state=state
+        )
+        for event in timeline(list(steps), pool):
+            if event.key in state.done:
                 continue
-            failures = 0
-            records.append(record)
-            with out.open("a") as f:
-                f.write(json.dumps(record) + "\n")
-            tokens = [f"{r['role']} {r['tokens']}" for r in record["runs"]]
-            print(
-                f"uv#{number} {record['stream_role']}: triage {record['triage']} correct={record['correct']} | {tokens}"
-            )
-            spent = sum(r["tokens"] for rec in records for r in rec["runs"])
+            for attempt in (1, 2):
+                try:
+                    record = handle(crew, event, pool, steps)
+                    break
+                except (RuntimeError, TypeError) as exc:
+                    state.failures.append({"event": event.key, "error": str(exc)[:500]})
+                    state.write()
+                    print(f"ERROR {event.key}: {str(exc)[:300]}", flush=True)
+                    if attempt == 2:
+                        sys.exit(f"STOPPED: go on with --resume {state.folder}")
+                    time.sleep(RETRY_WAIT)
+            if record is not None:
+                score(record, tickets[event.number], stream, pool, links)
+                what = (
+                    f"triage {record['triage']} correct={record['correct']}"
+                    if event.kind == "opened"
+                    else f"maintainers' answer {'updated' if record.get('updates') else 'saved'}"
+                )
+                print(
+                    f"{event.at[:10]} uv#{event.number} {record['stream_role']} {event.kind}: {what}",
+                    flush=True,
+                )
+            state.done.append(event.key)
+            state.write()
+            spent = sum(run["tokens"] for run in state.runs.values())
             if args.max_tokens and spent > args.max_tokens:
-                print(f"STOPPED: {spent} tokens after uv#{number}, over the batch limit {args.max_tokens}")
-                break
+                sys.exit(f"STOPPED: {spent} tokens after {event.key}, over the limit {args.max_tokens}")
+        records = [state.records[t["number"]] for t in stream if t["number"] in state.records]
+        for record in records:
+            record.pop("answer_seen", None)  # the maintainers' own words stay on GitHub
+        out = state.folder.with_suffix(".jsonl")
+        out.write_text("".join(json.dumps(record) + "\n" for record in records))
         artifact = crew.save_report(records, out.with_suffix(".json").name)
         if cloud:
             status = crew.selflearning_status()
@@ -402,9 +477,7 @@ def main() -> None:
             f"Meko calls by the harness: {meko.calls}, rate-limited {meko.rate_limited}, retried {meko.retried}"
         )
     print(summary(records))
-    print(
-        f"{len(records)} tickets -> {out.relative_to(RUNS.parent)}; artifact {artifact['content_hash'][:12]}"
-    )
+    print(f"{len(records)} tickets -> {out}; artifact {artifact['content_hash'][:12]}")
 
 
 if __name__ == "__main__":

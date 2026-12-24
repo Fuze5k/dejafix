@@ -6,3 +6,5 @@ __pycache__/
 .env
 data/datapacks.json
 site/
+.meko/
+.cli/

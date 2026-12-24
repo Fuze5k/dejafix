@@ -10,9 +10,11 @@ import functools
 import itertools
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, Self
 
 import httpx
@@ -31,9 +33,18 @@ class MekoError(RuntimeError):
     """A tool reply with an error code, a JSON-RPC error, or an HTTP failure."""
 
 
+def meko_command() -> str:
+    """The `meko` command: from PATH, or where Meko's installer puts it when that folder is not on PATH."""
+    installed = Path.home() / ".local/bin/meko"
+    found = shutil.which("meko") or (str(installed) if installed.exists() else None)
+    if not found:
+        raise MekoError(f"Meko is not installed: no `meko` on PATH or at {installed} (see README.md, Setup)")
+    return found
+
+
 @functools.cache
 def _token_info() -> dict[str, Any]:
-    done = subprocess.run(["meko", "token", "--json"], check=False, capture_output=True, text=True)
+    done = subprocess.run([meko_command(), "token", "--json"], check=False, capture_output=True, text=True)
     if done.returncode != 0:
         raise MekoError(f"meko token failed (exit {done.returncode}): is Meko installed?")
     return json.loads(done.stdout)
@@ -88,7 +99,10 @@ class Meko:
 
     def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         body = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
-        response = self._http.post(self.url, json=body)
+        try:
+            response = self._http.post(self.url, json=body)
+        except httpx.ConnectError as exc:
+            raise MekoError(f"no Meko at {self.url}: start it with scripts/meko-start.sh") from exc
         if response.status_code != 200:
             raise MekoError(f"{method}: HTTP {response.status_code}: {response.text[:300]}")
         reply = response.json()

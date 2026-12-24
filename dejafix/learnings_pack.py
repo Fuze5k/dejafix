@@ -6,7 +6,7 @@ summary of the uv maintainers' public reply, with a link to the issue) and one d
 No conversation is made in it: the loader's conversation, which Meko needs on every call, lives in the account's
 default datapack, and the run checks that the pack holds no conversations and no memories.
 
-Usage: uv run python -m dejafix.learnings_pack --datapack dejafix-uv-learnings --replay results/warm.jsonl
+Usage: uv run python -m dejafix.learnings_pack --datapack dejafix-uv-learnings --replay results/v2-warm-cloud.jsonl
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ def upload(meko: Meko, ids: dict[str, str], documents: dict[str, str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--datapack", default="dejafix-uv-learnings")
-    parser.add_argument("--replay", type=Path, default=Path("results/warm.jsonl"))
+    parser.add_argument("--replay", type=Path, default=Path("results/v2-warm-cloud.jsonl"))
     args = parser.parse_args()
 
     records = [json.loads(line) for line in args.replay.read_text().splitlines()]

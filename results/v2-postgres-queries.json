@@ -1,0 +1,341 @@
+{
+ "tokens_per_ticket": {
+  "sql": "select o.system, count(distinct o.ticket) as tickets, round(avg(t.tokens)) as tokens_per_ticket, round(sum(t.cost), 2) as cost_usd from outcomes o join (select system, ticket, sum(tokens) as tokens, sum(cost_usd) as cost from agent_runs group by system, ticket) t using (system, ticket) where o.ticket in (select ticket from outcomes group by ticket having count(*) = (select count(distinct system) from outcomes)) group by o.system order by o.system",
+  "rows": [
+   {
+    "system": "cold",
+    "tickets": 36,
+    "tokens_per_ticket": "47110",
+    "cost_usd": "0.30"
+   },
+   {
+    "system": "stuffed",
+    "tickets": 36,
+    "tokens_per_ticket": "250368",
+    "cost_usd": "1.05"
+   },
+   {
+    "system": "warm",
+    "tickets": 36,
+    "tokens_per_ticket": "53018",
+    "cost_usd": "0.32"
+   },
+   {
+    "system": "warm_local",
+    "tickets": 36,
+    "tokens_per_ticket": "45694",
+    "cost_usd": "0.29"
+   }
+  ]
+ },
+ "repeats_found": {
+  "sql": "select o.system, count(*) filter (where o.correct) as right, count(*) as repeats from outcomes o join tickets k on k.number = o.ticket where k.stream_role = 'repeat' and not k.early and o.ticket in (select ticket from outcomes group by ticket having count(*) = (select count(distinct system) from outcomes)) group by o.system order by o.system",
+  "rows": [
+   {
+    "system": "cold",
+    "right": 0,
+    "repeats": 17
+   },
+   {
+    "system": "stuffed",
+    "right": 17,
+    "repeats": 17
+   },
+   {
+    "system": "warm",
+    "right": 16,
+    "repeats": 17
+   },
+   {
+    "system": "warm_local",
+    "right": 17,
+    "repeats": 17
+   }
+  ]
+ },
+ "fix_reused": {
+  "sql": "select l.system, l.filed_under as issue, l.ticket as learned_from, l.answered::date as answered, array_agg(u.ticket order by u.ticket) as reused_by from learnings_used u join learnings l using (memory_id) join outcomes o on o.system = l.system and o.ticket = u.ticket and o.correct group by l.system, l.memory_id, l.filed_under, l.ticket, l.answered order by l.system, l.answered",
+  "rows": [
+   {
+    "system": "warm",
+    "issue": 1910,
+    "learned_from": 1910,
+    "answered": "2024-05-18",
+    "reused_by": [
+     11835,
+     14635,
+     16842
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 4422,
+    "learned_from": 4422,
+    "answered": "2024-07-29",
+    "reused_by": [
+     10281
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 2500,
+    "learned_from": 2500,
+    "answered": "2024-08-20",
+    "reused_by": [
+     16541
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 7552,
+    "learned_from": 7552,
+    "answered": "2024-09-19",
+    "reused_by": [
+     15455
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 5107,
+    "learned_from": 5107,
+    "answered": "2024-10-21",
+    "reused_by": [
+     10951
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 1495,
+    "learned_from": 1495,
+    "answered": "2024-12-17",
+    "reused_by": [
+     11476,
+     12146,
+     15960
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 10008,
+    "learned_from": 10008,
+    "answered": "2025-01-07",
+    "reused_by": [
+     12581
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 6794,
+    "learned_from": 11027,
+    "answered": "2025-01-28",
+    "reused_by": [
+     11300,
+     11679
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 11273,
+    "learned_from": 11273,
+    "answered": "2025-02-08",
+    "reused_by": [
+     11458
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 6794,
+    "learned_from": 6794,
+    "answered": "2025-02-13",
+    "reused_by": [
+     11679
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 10008,
+    "learned_from": 10008,
+    "answered": "2025-04-02",
+    "reused_by": [
+     13371,
+     15394
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 3095,
+    "learned_from": 3095,
+    "answered": "2025-04-21",
+    "reused_by": [
+     14123
+    ]
+   },
+   {
+    "system": "warm",
+    "issue": 2500,
+    "learned_from": 16122,
+    "answered": "2025-10-06",
+    "reused_by": [
+     16541
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 1910,
+    "learned_from": 1910,
+    "answered": "2024-05-18",
+    "reused_by": [
+     11835,
+     14635,
+     16842
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 4422,
+    "learned_from": 4422,
+    "answered": "2024-07-29",
+    "reused_by": [
+     10281
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 2500,
+    "learned_from": 2500,
+    "answered": "2024-08-20",
+    "reused_by": [
+     16122,
+     16541
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 7552,
+    "learned_from": 7552,
+    "answered": "2024-09-19",
+    "reused_by": [
+     15455
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 5107,
+    "learned_from": 5107,
+    "answered": "2024-10-21",
+    "reused_by": [
+     10951
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 1495,
+    "learned_from": 1495,
+    "answered": "2024-12-17",
+    "reused_by": [
+     11476,
+     12146,
+     15960
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 10008,
+    "learned_from": 10008,
+    "answered": "2025-01-07",
+    "reused_by": [
+     12581
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 6794,
+    "learned_from": 11027,
+    "answered": "2025-01-28",
+    "reused_by": [
+     11300,
+     11679
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 11273,
+    "learned_from": 11273,
+    "answered": "2025-02-08",
+    "reused_by": [
+     11458
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 6794,
+    "learned_from": 6794,
+    "answered": "2025-02-13",
+    "reused_by": [
+     11679
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 10008,
+    "learned_from": 10008,
+    "answered": "2025-04-02",
+    "reused_by": [
+     13371,
+     15394
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 3095,
+    "learned_from": 3095,
+    "answered": "2025-04-21",
+    "reused_by": [
+     14123
+    ]
+   },
+   {
+    "system": "warm_local",
+    "issue": 15238,
+    "learned_from": 15238,
+    "answered": "2025-08-12",
+    "reused_by": [
+     20907
+    ]
+   }
+  ]
+ },
+ "learnings_newer_than_the_ticket_they_answered": {
+  "sql": "select count(*) filter (where l.answered >= t.opened) as newer, count(*) as used, min(t.opened - l.answered) as closest_call from learnings_used u join learnings l using (memory_id) join tickets t on t.number = u.ticket",
+  "rows": [
+   {
+    "newer": 0,
+    "used": 39,
+    "closest_call": "4 days, 16:07:08"
+   }
+  ]
+ },
+ "replies_matching": {
+  "sql": "select system, count(*) filter (where resolution = 'match') as matching, count(*) filter (where wrong_claim) as wrong_claims, count(*) as graded from grades group by system order by system",
+  "rows": [
+   {
+    "system": "cold",
+    "matching": 2,
+    "wrong_claims": 8,
+    "graded": 36
+   },
+   {
+    "system": "stuffed",
+    "matching": 21,
+    "wrong_claims": 7,
+    "graded": 36
+   },
+   {
+    "system": "warm",
+    "matching": 18,
+    "wrong_claims": 5,
+    "graded": 36
+   }
+  ]
+ }
+}

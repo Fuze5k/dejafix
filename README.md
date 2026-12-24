@@ -40,10 +40,15 @@ the repeat they helped to answer: in 10 of the 21 repeats, and in all of uv#6794
 replay now runs in the order things happened, and we ran the warm crew and the grading again. All numbers here are the new ones; the
 old records are in git history (`3bddb35`).
 
-The same {{N}} uv tickets, Claude Haiku 5.5 for every agent. Of the {{NR}} repeats among them, 3 were opened before any
+The same 36 uv tickets, Claude Haiku 5.5 for every agent. Of the 20 repeats among them, 3 were opened before any
 maintainer had answered the original issue. No memory could hold that answer, so "right" leaves them out:
 
-{{TABLE}}
+| | Right | Repeats named exactly | Early repeats named | Tokens per ticket | Cost, 36 tickets | Time per ticket | Replies matching the maintainers |
+|---|---|---|---|---|---|---|---|
+| Crew without memory, local Meko | 16/33 | 0/17 | 0/3 | 47.1k | $0.30 | 26 s | 4/36 |
+| **Crew with memory, local Meko** | **33/33** | **17/17** | 1/3 | **45.7k** | **$0.29** | 33 s | **17/36** |
+| Crew with memory, Meko Cloud | 32/33 | 16/17 | 1/3 | 53.0k | $0.32 | 33 s | 18/36 |
+| Everything in one prompt (first version's run) | 33/33 | 17/17 | 3/3 | 250.4k | $1.05 | 9 s | 18/36 |
 
 - **Every repeat that had an answer was recognised** on the local Meko: 18 of 18 in the whole stream of 41 tickets,
   each with the exact issue the maintainers linked. The crew without memory recognised none.
@@ -55,14 +60,19 @@ maintainer had answered the original issue. No memory could hold that answer, so
 - **Replies.** On repeats of an answered issue the warm crew's reply matched what the maintainers said on 13 of 17; the
   crew without memory matched none. With the 3 early repeats that is 14 of 20, where the first version claimed 20 of
   20: its memory already held the later replies the judge compares with.
-{{CLOUD}}
+- **On Meko Cloud** the crew recognised 16 of the 18. For the two it missed, uv#16122 and uv#20907, triage's first
+  search did return the right learning, in first place, and triage judged it a different problem. The maintainers' links
+  corrected both (below). Its tokens are not like for like with the crew without memory: Cloud's searches return other
+  chunks.
 - **Everything in one prompt** is as accurate on a history this small, and faster, at 5.5 times the tokens. That row is
-  the first version's run, which held later replies too and was not run again (9M tokens). Its prompt grows by about 330
+  the first version's run, which held later replies too (that is how it names all 3 early repeats) and was not run again:
+  it costs 9M tokens. Its prompt grows by about 330
   tokens with every earlier ticket and passes a 1M-token window at about 2,400; the crew's stays flat.
 
 "Right": a repeat named an issue of the right duplicate cluster; a first report or an unrelated issue was not called a
 known one. Replies were graded blind (shuffled per ticket) by the same model against everything the maintainers ever
-said. Costs are API prices, prompt caching and learning updates included. `uv run python -m dejafix.numbers` counts
+said; the row shows each run's own grading pass, and the two passes gave the crew without memory 4 and 2, the stuffed
+prompt 18 and 21. Costs are API prices, prompt caching and learning updates included. `uv run python -m dejafix.numbers` counts
 every number on this page from `results/`.
 
 The dashboard shows each ticket with the agents' Meko calls, reasoning, plan and reply, and for every reused fix whose
@@ -108,11 +118,11 @@ What this repository holds, and what it leaves on GitHub:
   - `v2-warm-local.jsonl` and `v2-warm-cloud.jsonl`: the crew with memory, in date order, on the local Meko and on Meko
     Cloud; `v2-judge-local.jsonl` and `v2-judge-cloud.jsonl`: the blind grades of each run;
   - `v2-unseen.jsonl`: the triage command on four issues outside the stream;
-  - `v2-warm-cloud.selflearning.json`: Meko Cloud's read of that datapack; `v2-amp-queries.json`: the Postgres
+  - `v2-warm-cloud.selflearning.json`: Meko Cloud's read of that datapack; `v2-postgres-queries.json`: the Postgres
     queries below and their answers;
   - `cold.jsonl` and `baseline.jsonl`: the crew without memory and the stuffed prompt, from the first version. The cold
     crew reads no earlier replies, so dates do not touch its answers.
-- The agents' text may quote a line of an issue or of the uv docs (the longest verbatim issue quote is {{QUOTE}}
+- The agents' text may quote a line of an issue or of the uv docs (the longest verbatim issue quote is 99
   characters).
 - Not here: issue bodies, comments and maintainer replies (`fetch_issues` reads them into `data/cache/` with your
   own `gh` login), the uv docs (`load_docs` fetches them at one pinned commit), and the raw agent logs (`runs/`),
@@ -157,7 +167,9 @@ with its date, and the crew reads the newest. Nothing the crew once knew is over
 **Learning from the maintainer's correction.** When the crew misses a repeat and the maintainer then closes the issue
 as a duplicate of one the crew already had a learning for, the new learning is filed under that issue as another
 report of it, so the next report worded like this one finds it. The triage's own searches are run again before and
-after, and the record keeps where the learning ranked.{{SHORTFALL}}
+after, and the record keeps where the learning ranked. In the Cloud run this happened with uv#16122: its search "system
+site packages uv venv" had not found the learning of uv#2500, and found it first afterwards. The next report of that
+issue, uv#16541, was recognised, and the crew answered it from both learnings.
 
 Agents only read Meko; every write (conversations with each turn's reasoning and plan, learnings, the run report
 as an artifact) is the pipeline's. Each agent is a `claude -p` run in an empty folder, with no built-in tools and only
@@ -173,12 +185,14 @@ UI), with what only Meko Cloud has:
   next to that turn's reasoning and plan, so Meko's Observe view shows every ticket's decision trace with its
   spend.
 - **Self-learning.** After a correction (above), Meko Cloud replays the triage's logged searches against the new
-  learning (`selflearning_verify`); after the run `selflearning_status` gives the datapack's search quality and open
-  to-dos.
+  learning (`selflearning_verify`). For uv#20907 it rated one search up from "mid" to "high" and one from "low" to
+  "mid"; the third did not change. After the run `selflearning_status` gives the datapack's search quality and open to-dos.
 - **Postgres inside the datapack.** `dejafix.amp` builds a Postgres cluster in the datapack (AMP) and loads the
   tickets, GitHub's duplicate links, every system's outcomes and agent runs, the learnings with their dates and the
-  judge's grades, then runs the queries behind the numbers above (`results/v2-amp-queries.json`). One of them asks the
-  database for any learning newer than the ticket it helped to answer.{{AMP}}
+  judge's grades, then runs the queries behind the numbers above. The first version's records were loaded that way. On
+  2026-12-24 Meko Cloud's MCP server no longer offered the `amp_*` tools, so the current answers
+  (`results/v2-postgres-queries.json`) come from the same tables on a Postgres 18 of our own (`--postgres`). One query
+  asks for learnings newer than the ticket they helped to answer: 0 of 39, and the closest is 4 days older.
 - **A Cloud gap and its workaround.** On Meko Cloud a promoted memory reaches the knowledge base without a usable
   vector (its distance to any query, even its own text, is about 0.99), so `context_search` never returns it. The
   pipeline also files every approved learning as a plain-text knowledge-base document, which is embedded like the
@@ -210,7 +224,7 @@ uv's known issues, not a record of the replay above.
   same docs, but a docs answer can be newer than the issue. The model may also have read uv's issues in training.
 - The replay reads the first 30 comments of an issue; later ones never reach memory.
 - The reviewer's verdict on a draft is recorded and shown but does not block or rewrite it. In the local run it
-  approved {{APPROVED}} of the {{KNOWN}} drafts for recognised issues.
+  approved 3 of the 19 drafts for recognised issues.
 - The local run stopped once on a fault in our own code (Meko's list tool returns the newest 20 memories, so an older
   learning looked missing). We fixed it and went on from the saved state, with the same learnings in a new datapack.
 - The crew triages and answers. It does not write patches.

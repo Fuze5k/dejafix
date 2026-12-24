@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from conftest import FakeMeko
 
-from dejafix.memory import CollectiveMemory, Learning, learning_text, saved_learnings
+from dejafix.memory import CollectiveMemory, Learning, learning_text, restore, saved_learnings
 
 
 def test_the_pipeline_sets_the_issue_number() -> None:
@@ -53,4 +53,33 @@ def test_every_version_is_kept_in_the_record() -> None:
     assert [(v["memory_id"], v["answered_at"]) for v in saved_learnings(record)] == [
         ("a", "2025-01-01"),
         ("b", "2025-02-01"),
+    ]
+
+
+def test_a_new_datapack_can_start_with_what_a_replay_learned() -> None:
+    first = {
+        "learning_id": "a",
+        "learning": "old",
+        "learning_filed_under": 1,
+        "learning_answered_at": "2025-01-01",
+    }
+    update = {
+        "learning_id": "b",
+        "learning": "new",
+        "learning_filed_under": 1,
+        "learning_answered_at": "2025-03-01",
+    }
+    other = {
+        "learning_id": "c",
+        "learning": "same",
+        "learning_filed_under": 1,
+        "learning_answered_at": "2025-02-01",
+    }
+    records = [{"ticket": 1, **first, "updates": [update]}, {"ticket": 2, **other}, {"ticket": 3}]
+    meko = FakeMeko()
+    assert restore(meko, records, {}, cloud=False) == 3
+    assert [m["data"] for m in meko.memories.values()] == [
+        "Known issue uv#1: old",
+        "Known issue uv#1: (also reported as uv#2) same",
+        "Known issue uv#1: (updated 2025-03-01) new",
     ]

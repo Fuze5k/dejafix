@@ -1,26 +1,28 @@
 """Build the static dashboard of the recorded runs: one HTML file with the data embedded.
 
 It compares the cold crew, the warm crew and the context-stuffing baseline on the same tickets, shows
-every ticket's trace (each agent's Meko calls, reasoning and plan) and which learning a repeat reused.
+every ticket's trace (each agent's Meko calls, reasoning and plan), and which learning a repeat reused: whose
+answer it holds and when the maintainers gave it.
 
-Usage: uv run python -m dejafix.dashboard --cold results/cold.jsonl --warm results/warm.jsonl \\
-    --baseline results/baseline.jsonl --judge results/judge.jsonl --out docs/index.html
+Usage: uv run python -m dejafix.dashboard --cold results/cold.jsonl --warm results/v2-warm-local.jsonl \\
+    --baseline results/baseline.jsonl --judge results/v2-judge-local.jsonl --out docs/index.html
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 from pathlib import Path
 from typing import Any
 
 from dejafix.judge import SYSTEMS, load_records
 from dejafix.load_docs import DOCS_REF
+from dejafix.memory import saved_learnings
+from dejafix.numbers import early_repeats
+from dejafix.replay import all_runs
 from dejafix.tickets import load_pool, load_stream
 
 TEMPLATE = Path(__file__).with_name("dashboard.html")
-LEARNING_OF = re.compile(r"^Known issue uv#(\d+):")
 ANSWER_KEYS = ("verdict", "known_issue", "evidence", "reasoning", "plan", "approved", "problems")
 
 
@@ -33,7 +35,12 @@ def run_view(run: dict[str, Any]) -> dict[str, Any]:
         "seconds": run["seconds"],
         "cost": run["cost_usd"],
         "calls": [
-            {"tool": c["tool"], "query": c.get("query"), "source": c.get("force_source")}
+            {
+                "tool": c["tool"],
+                "query": c.get("query"),
+                "source": c.get("force_source"),
+                "learnings": (c.get("found") or {}).get("learnings"),
+            }
             for c in run.get("calls", [])
         ],
         "answer": {k: answer[k] for k in ANSWER_KEYS if k in answer},
@@ -43,7 +50,7 @@ def run_view(run: dict[str, Any]) -> dict[str, Any]:
 def system_view(record: dict[str, Any] | None, system: str) -> dict[str, Any] | None:
     if record is None:
         return None
-    runs = record["runs"]
+    runs = all_runs(record)
     answer = record.get("baseline") if system == "baseline" else record.get("triage")
     view = {
         "verdict": (answer or {}).get("verdict"),
@@ -57,31 +64,21 @@ def system_view(record: dict[str, Any] | None, system: str) -> dict[str, Any] | 
         "reply": record.get("reply"),
         "runs": [run_view(r) for r in runs],
     }
-    if record.get("learning"):
-        view["learning"] = record["learning"]
+    view["learnings"] = [
+        {"answered": (v["answered_at"] or "")[:10], "filed_under": v["filed_under"], "text": v["learning"]}
+        for v in saved_learnings(record)
+    ]
     if record.get("shortfall"):
-        view["shortfall"] = record["shortfall"]
+        view["shortfall"] = {k: record["shortfall"][k] for k in ("canonical", "rank_before", "rank_after")}
     return view
-
-
-def learned_from(warm: dict[int, dict[str, Any]]) -> dict[int, int]:
-    """The issue each saved learning is filed under -> the ticket whose review saved it."""
-    sources: dict[int, int] = {}
-    for number, record in warm.items():
-        filed = record.get("learning_filed_under")
-        if filed is None and record.get("learning"):
-            match = LEARNING_OF.match(record["learning"])
-            filed = int(match.group(1)) if match else number
-        if filed is not None:
-            sources.setdefault(filed, number)
-    return sources
 
 
 def build(paths: dict[str, Path], meko: str, note: str) -> dict[str, Any]:
     records = {system: load_records(paths[system]) for system in SYSTEMS}
     judged = load_records(paths["judge"]) if paths.get("judge") else {}
     pool = load_pool()
-    sources = learned_from(records["warm"])
+    answers = {v["memory_id"]: v for r in records["warm"].values() for v in saved_learnings(r)}
+    early = early_repeats(records["warm"])
     tickets = []
     for ticket in load_stream():
         number = ticket["number"]
@@ -96,9 +93,12 @@ def build(paths: dict[str, Path], meko: str, note: str) -> dict[str, Any]:
             "systems": {s: system_view(records[s].get(number), s) for s in SYSTEMS},
             "grades": (judged.get(number) or {}).get("grades"),
         }
-        warm = row["systems"]["warm"]
-        if warm and warm["verdict"] == "known" and warm["known_issue"] in sources:
-            row["reused_from"] = sources[warm["known_issue"]]
+        # Opened before the maintainers had answered the original issue: no memory could hold the answer.
+        row["early"] = number in early
+        row["reused"] = [
+            {"ticket": used["from_ticket"], "answered": answers[used["memory_id"]]["answered_at"][:10]}
+            for used in (records["warm"].get(number) or {}).get("learnings_used", [])
+        ]
         tickets.append(row)
     return {
         "repo": "astral-sh/uv",

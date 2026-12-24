@@ -147,3 +147,26 @@ def saved_learnings(record: dict[str, Any]) -> list[dict[str, Any]]:
         for v in versions
         if v.get("learning_id")
     ]
+
+
+def restore(meko: Meko, records: list[dict[str, Any]], ids: dict[str, str], *, cloud: bool) -> int:
+    """Put a recorded replay's learnings into another datapack, in the order they were learned, so a new crew
+    starts with what that one knew. No agent runs."""
+    memory = CollectiveMemory(meko, cloud=cloud)
+    learned = sorted((v for r in records for v in saved_learnings(r)), key=lambda v: v["answered_at"] or "")
+    seen: set[int] = set()
+    for version in learned:
+        filed_under, reported_as = version["filed_under"], version["reported_as"]
+        updated = version["answered_at"] if reported_as in seen else None
+        seen.add(reported_as)
+        text = learning_text(filed_under, reported_as, version["learning"], updated)
+        metadata = {
+            "issue": filed_under,
+            "reported_as": reported_as,
+            "approved_by": "maintainer",
+            "answered_at": version["answered_at"],
+        }
+        memory_id = memory.save(text, metadata, ids)
+        if cloud:
+            memory.file_as_document(text, memory_id, ids)
+    return len(learned)

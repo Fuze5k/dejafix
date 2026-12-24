@@ -151,10 +151,11 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
   <header>
     <h1>DejaFix: support agents that never solve the same issue twice</h1>
     <p class="lede">A triage, solver and reviewer crew sharing one <a href="https://mekodata.ai">Meko</a> datapack,
-      replayed in date order on real <a href="https://github.com/astral-sh/uv">astral-sh/uv</a> issues. GitHub gives
-      the ground truth: the issues the uv maintainers closed as duplicates, and what they replied. The crew's
-      approved learnings can be queried in a <a href="https://cloud.mekodata.ai/share/o3dxj4ex9JQNVn-Kp1Dj7w">shared Meko datapack</a> (a free Meko Cloud account
-      opens it).</p>
+      replayed on real <a href="https://github.com/astral-sh/uv">astral-sh/uv</a> issues in the order things happened:
+      an issue is opened, its maintainers answer, the memory learns. GitHub gives the ground truth: the issues the uv
+      maintainers closed as duplicates, and what they replied.</p>
+    <p class="lede">The first version of this page let later maintainer replies into memory; since December 2026 every
+      learning holds only what had been written by then, and the warm crew's numbers were run again.</p>
     <p class="meta" id="meta"></p>
   </header>
 
@@ -180,8 +181,9 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
 
   <section aria-labelledby="h-reuse">
     <h2 id="h-reuse">Fixes reused across agents</h2>
-    <p>Each line is a repeat the warm crew recognised: its triage agent found the learning that the reviewer agent
-      saved from an earlier issue's maintainer reply, and the solver answered from it without searching again.</p>
+    <p>Each line is a repeat the warm crew recognised: its triage agent found a learning the reviewer agent had saved
+      from an earlier maintainer answer, and the solver answered from it without searching again. The answer's date is
+      always before the repeat's.</p>
     <div class="card"><ul class="reuse" id="reuse"></ul></div>
   </section>
 
@@ -200,7 +202,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
 <script>
 "use strict";
 const DATA = JSON.parse(document.getElementById("data").textContent);
-const NAMES = { warm: "Warm crew (Meko memory)", cold: "Cold crew (no memory)", baseline: "Stuffed prompt (no Meko)" };
+const NAMES = { warm: "Warm crew (Meko memory)", cold: "Cold crew (no memory)", baseline: "Stuffed prompt (no Meko, first version's run)" };
 const SHORT = { warm: "Warm", cold: "Cold", baseline: "Stuffed" };
 const ORDER = ["warm", "cold", "baseline"];
 const KINDS = [["repeat", "Repeats"], ["first", "First reports"], ["new", "Unrelated"]];
@@ -224,6 +226,7 @@ const mark = (ok, label) => el("span", { class: ok ? "ok" : "bad" }, ok ? "✓" 
 
 const tickets = DATA.tickets;
 const common = tickets.filter((t) => ORDER.every((s) => t.systems[s]));
+const timely = common.filter((t) => !t.early);
 const judged = common.filter((t) => t.grades);
 
 function stats(system, rows) {
@@ -252,9 +255,11 @@ document.getElementById("meta").textContent =
   `${DATA.model} · ${DATA.meko} · docs pinned at ${DATA.docs_ref.slice(0, 12)}`;
 
 // Tiles
-const all = Object.fromEntries(ORDER.map((s) => [s, stats(s, tickets)]));
 const same = Object.fromEntries(ORDER.map((s) => [s, stats(s, common)]));
-const repeatRows = common.filter((t) => t.role === "repeat");
+const repeatRows = timely.filter((t) => t.role === "repeat");
+const allTimely = Object.fromEntries(ORDER.map((s) => [s, stats(s, tickets.filter((t) => !t.early))]));
+const fair = Object.fromEntries(ORDER.map((s) => [s, stats(s, timely)]));
+const earlyRows = tickets.filter((t) => t.early);
 const perRepeat = Object.fromEntries(ORDER.map((s) => [s, avg(repeatRows, (t) => t.systems[s].tokens)]));
 function tile(label, value, sub) {
   return el("div", { class: "card tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value),
@@ -262,8 +267,9 @@ function tile(label, value, sub) {
 }
 const tiles = document.getElementById("tiles");
 tiles.append(
-  tile("Repeats recognised, warm crew", `${all.warm.exact}/${all.warm.repeats}`,
-    `Cold crew: ${all.cold.exact}/${all.cold.repeats}. Same issue as the maintainers' duplicate link.`),
+  tile("Repeats recognised once answered", `${allTimely.warm.exact}/${allTimely.warm.repeats}`,
+    `Warm crew, same issue as the maintainers' duplicate link. Cold crew: ${allTimely.cold.exact}. ` +
+    `${earlyRows.length} more repeats came before any answer.`),
   tile("Tokens per repeat", k(perRepeat.warm),
     `Cold crew ${k(perRepeat.cold)}, stuffed prompt ${k(perRepeat.baseline)}, on ${repeatRows.length} repeats.`),
   tile(`Cost of ${common.length} tickets`, usd(same.warm.cost),
@@ -361,8 +367,8 @@ document.getElementById("chart-caption").textContent =
     const st = same[s];
     const cells = [
       el("th", { scope: "row", class: "sys-name" }, el("span", { class: "swatch", style: `background: var(--series-${s})` }), NAMES[s]),
-      el("td", { class: "num" }, `${st.right}/${st.n}`),
-      el("td", { class: "num" }, `${st.exact}/${st.repeats}`),
+      el("td", { class: "num" }, `${fair[s].right}/${fair[s].n}`),
+      el("td", { class: "num" }, `${fair[s].exact}/${fair[s].repeats}`),
       el("td", { class: "num" }, k(st.tokens)),
       el("td", { class: "num" }, usd(st.cost)),
       el("td", { class: "num" }, `${Math.round(st.seconds)} s`),
@@ -376,21 +382,23 @@ document.getElementById("chart-caption").textContent =
   table.append(body);
   document.getElementById("compare-caption").textContent =
     `The ${common.length} tickets all three ran. "Right": a repeat named the right issue; a first report or an unrelated ` +
-    `issue was not called a known one. The stuffed prompt holds all uv docs and every earlier ticket with the maintainers' reply.`;
+    `issue was not called a known one. ${common.length - timely.length} repeats opened before any answer are left out of ` +
+    `"right". The stuffed prompt holds all uv docs and every earlier ticket with the maintainers' replies, later ones ` +
+    `included: it was recorded for the first version and not run again.`;
 })();
 
 // Reuse list
 (function reuse() {
   const list = document.getElementById("reuse");
-  const byNumber = Object.fromEntries(tickets.map((t) => [t.number, t]));
-  const rows = tickets.filter((t) => t.reused_from);
+  const rows = tickets.filter((t) => t.systems.warm && t.systems.warm.correct && t.reused.length);
   if (!rows.length) { list.append(el("li", {}, "No repeat reused a learning in this run.")); return; }
   for (const t of rows) {
-    const w = t.systems.warm, c = t.systems.cold, src = byNumber[t.reused_from];
+    const w = t.systems.warm, c = t.systems.cold;
     list.append(el("li", {},
-      el("a", { href: t.url }, `uv#${t.number}`), ` (${t.date}) reused the fix learned from `,
-      el("a", { href: src ? src.url : `https://github.com/astral-sh/uv/issues/${t.reused_from}` }, `uv#${t.reused_from}`),
-      src ? ` (${src.date})` : "", " ", mark(w.exact, w.exact ? "exact" : `named uv#${w.known_issue}`),
+      el("a", { href: t.url }, `uv#${t.number}`), ` (opened ${t.date}) reused the answer given on `,
+      t.reused.flatMap((u, i) => [i ? ", " : "", el("a", { href: `https://github.com/astral-sh/uv/issues/${u.ticket}` },
+        `uv#${u.ticket}`), ` (${u.answered})`]), " ",
+      mark(w.exact, w.exact ? "exact" : `named uv#${w.known_issue}`),
       el("span", { class: "meta" }, ` · ${k(w.tokens)} tokens, ${w.meko_calls} Meko calls` +
         (c ? ` (cold: ${k(c.tokens)}, ${c.meko_calls})` : ""))));
   }
@@ -409,33 +417,39 @@ document.getElementById("chart-caption").textContent =
       el("span", { class: "mono" }, `#${t.number}`),
       el("span", { class: "title" }, t.title),
       el("span", { class: "kind" }, el("span", { class: "pill" }, t.role)),
-      ORDER.map((s) => el("span", { class: "c", "aria-label": `${NAMES[s]}: ${t.systems[s] ? (t.systems[s].correct ? "right" : "wrong") : "not run"}` },
-        t.systems[s] ? mark(t.systems[s].correct) : el("span", { class: "meta" }, "–"))),
+      ORDER.map((s) => el("span", { class: "c", "aria-label": `${NAMES[s]}: ${t.systems[s] ? (t.systems[s].correct ? "right" : t.early ? "opened before any answer" : "wrong") : "not run"}` },
+        !t.systems[s] ? el("span", { class: "meta" }, "–")
+          : t.early && !t.systems[s].correct ? el("span", { class: "meta" }, "early") : mark(t.systems[s].correct))),
       el("span", { class: "num tok" }, t.systems.warm ? k(t.systems.warm.tokens) : "–"));
     const trace = el("div", { class: "trace" },
       el("div", {}, el("a", { href: t.url }, `Open uv#${t.number} on GitHub`),
-        t.role === "repeat" ? el("span", { class: "meta" }, ` · the maintainers closed it as a duplicate of uv#${t.expect}`) : ""));
+        t.role === "repeat" ? el("span", { class: "meta" }, ` · the maintainers closed it as a duplicate of uv#${t.expect}` +
+          (t.early ? `, which they had not answered yet when this one was opened` : "")) : ""));
     for (const s of ORDER) {
       const v = t.systems[s];
       if (!v) { trace.append(el("div", {}, el("h4", {}, NAMES[s]), el("span", { class: "meta" }, "Not run on this ticket."))); continue; }
       const grade = t.grades && t.grades[s];
       const block = el("div", { class: "card" },
         el("h4", {}, NAMES[s]),
-        el("div", {}, `Verdict: ${verdictText(v)} `, mark(v.correct, v.correct ? "right" : "wrong"),
+        el("div", {}, `Verdict: ${verdictText(v)} `, t.early && !v.correct ? el("span", { class: "meta" }, "opened before any answer") : mark(v.correct, v.correct ? "right" : "wrong"),
           el("span", { class: "meta" }, ` · ${k(v.tokens)} tokens · ${usd(v.cost, 4)} · ${Math.round(v.seconds)} s`)),
         grade ? el("div", { class: "why" }, `Judge: ${grade.resolution}${grade.wrong_claim ? ", wrong claim" : ""}. ${grade.why}`) : null,
         v.reply ? el("p", { class: "reply" }, v.reply) : null);
       if (s !== "baseline") {
         const steps = el("ol");
         for (const r of v.runs) {
-          const calls = r.calls.map((c) => el("div", { class: "mono" }, `${c.tool}${c.source ? ` [${c.source}]` : ""}${c.query ? `: ${c.query}` : ""}`));
+          const calls = r.calls.map((c) => el("div", { class: "mono" }, `${c.tool}${c.source ? ` [${c.source}]` : ""}${c.query ? `: ${c.query}` : ""}` +
+            (c.learnings && c.learnings.length ? ` -> learnings ${c.learnings.map((h) => `uv#${h.issue} at ${h.place}`).join(", ")}` : "")));
           steps.append(el("li", {}, el("strong", {}, r.role), el("span", { class: "meta" }, ` · ${k(r.tokens)} tokens · ${Math.round(r.seconds)} s`),
             calls, r.answer.reasoning ? el("div", { class: "why" }, `Reasoning: ${r.answer.reasoning}`) : null,
             r.answer.plan ? el("div", { class: "why" }, `Plan: ${r.answer.plan}`) : null));
         }
         block.append(steps);
       }
-      if (v.learning) block.append(el("div", { class: "why" }, `Learning saved and promoted: ${v.learning}`));
+      for (const [i, l] of v.learnings.entries()) {
+        block.append(el("div", { class: "why" }, `${i ? "Updated" : "Learned"} from the maintainers' answer` +
+          `${l.answered ? ` of ${l.answered}` : ""}, filed under uv#${l.filed_under}: ${l.text}`));
+      }
       if (v.shortfall) {
         block.append(el("div", { class: "why" }, `Shortfall: the learning of uv#${v.shortfall.canonical} ranked ` +
           `${JSON.stringify(v.shortfall.rank_before)} before and ${JSON.stringify(v.shortfall.rank_after)} after (per triage query; null: not found).`));
@@ -450,19 +464,19 @@ document.getElementById("chart-caption").textContent =
 (function notes() {
   const list = document.getElementById("notes");
   [
-    "Tickets: closed uv issues in date order. A repeat is one the maintainers closed as a duplicate of an earlier ticket in the stream; a first report is the issue they pointed to; an unrelated issue is one no earlier ticket covers.",
+    "Tickets: uv issues in date order, each shown to the agents as it read when it was opened (its title and text then, no comments). A repeat is one the maintainers closed as a duplicate of an earlier ticket in the stream; a first report is the issue they pointed to; an unrelated issue is one no earlier ticket covers.",
     "Each agent is a headless Claude Code run in an empty folder with only its role's Meko tools, so its tokens are its own work (including Claude Code's own system prompt). Prices are API prices for Claude Haiku 5.5, prompt caching included.",
-    "Cold and warm crews run the same agents on the same docs; only the cold crew never looks up or saves a learning. A learning is saved only from the maintainers' real reply, after the review: the human decision.",
-    "The stuffed prompt is one call per ticket with all uv docs (about 207k tokens) and every earlier ticket's opening and maintainer reply. It grows by about 330 tokens per earlier ticket.",
-    "The judge (the same model) grades the three drafts blind, in a shuffled order per ticket, against the maintainers' replies on the issue and, for a repeat, on the issue it duplicates.",
+    "Cold and warm crews run the same agents on the same docs; only the cold crew never looks up or saves a learning. A learning is saved only from the maintainers' real reply, when that reply came, and updated when they answered again: the human decision.",
+    "The stuffed prompt is one call per ticket with all uv docs (about 207k tokens) and every earlier ticket's opening and maintainer replies. It grows by about 330 tokens per earlier ticket.",
+    "The judge (the same model) grades the three drafts blind, in a shuffled order per ticket, against everything the maintainers said on the issue and, for a repeat, on the issue it duplicates, their later replies included.",
     "The docs are today's, not the docs as they were when each issue was opened; every system gets the same docs.",
     "What this page shows: issue numbers, titles and links from GitHub, and the agents' and the judge's own text, which may quote a line of an issue or of the uv docs (MIT or Apache-2.0). Issue bodies and maintainer replies are not copied here: open the issue on GitHub.",
   ].forEach((text) => list.append(el("li", {}, text)));
   list.append(el("li", {}, "Code, records and how to run it again: ",
     el("a", { href: "https://github.com/Fuze5k/dejafix" }, "github.com/Fuze5k/dejafix"), "."));
-  list.append(el("li", {}, "The learnings to query from your own Claude or Meko: ",
+  list.append(el("li", {}, "Learnings to query from your own Claude or Meko: ",
     el("a", { href: "https://cloud.mekodata.ai/share/o3dxj4ex9JQNVn-Kp1Dj7w" }, "the shared datapack dejafix-uv-learnings"),
-    " (a free Meko Cloud account opens it)."));
+    " (a free Meko Cloud account opens it). It holds the 22 learnings of the first version's run, later replies included."));
 })();
 </script>
 </body>

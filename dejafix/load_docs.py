@@ -1,6 +1,10 @@
 """Load a repository's Markdown docs, pinned to one commit, into a Meko datapack's knowledge base.
 
 Usage: uv run python -m dejafix.load_docs --datapack dejafix-uv
+       uv run python -m dejafix.load_docs --datapack dejafix-uv --learnings results/v2-warm-local.jsonl
+
+With --learnings the datapack also gets the learnings a recorded replay saved: the crew then starts with them,
+without running the replay.
 
 Every datapack gets the same docs (one pinned commit, DOCS_REF), so runs on different datapacks compare.
 """
@@ -81,6 +85,9 @@ def main() -> None:
     parser.add_argument("--ref", default=DOCS_REF)
     parser.add_argument("--folder", default="docs")
     parser.add_argument("--datapack", default="dejafix-uv")
+    parser.add_argument(
+        "--learnings", type=Path, help="a replay's records: also save the learnings they hold"
+    )
     args = parser.parse_args()
 
     sha, files = fetch_docs(args.repo, args.ref, args.folder)
@@ -115,6 +122,14 @@ def main() -> None:
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     state[args.datapack] = {"datapack_id": datapack_id, "docs": f"{args.repo}@{sha}", "where": where}
     STATE.write_text(json.dumps(state, indent=1))
+    if args.learnings:
+        # Here, not at the top: the memory module needs this one.
+        from dejafix.memory import restore
+
+        records = [json.loads(line) for line in args.learnings.read_text().splitlines()]
+        with Meko() as meko:
+            count = restore(meko, records, ids | {"agent_id": "reviewer_agent"}, cloud=where == "cloud")
+        print(f"{count} learnings from {args.learnings}")
     print(
         f"datapack {args.datapack}: {info.get('knowledge_chunk_count')} chunks from {len(files)} files -> {STATE}"
     )

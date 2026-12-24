@@ -4,8 +4,8 @@ One Haiku call per ticket sees the three drafts blind (labelled A, B, C in a per
 with the maintainers' replies on the issue and, for a repeat, on the issue it duplicates. The judge alone sees
 everything the maintainers ever said, later replies included: the same yardstick for every system.
 
-Usage: uv run python -m dejafix.judge --cold results/cold.jsonl --warm results/warm.jsonl \\
-    --baseline results/baseline.jsonl --max-tokens 540000
+Usage: uv run python -m dejafix.judge --cold results/cold.jsonl --warm results/v2-warm-local.jsonl \\
+    --baseline results/baseline.jsonl --max-tokens 285000
 """
 
 from __future__ import annotations
@@ -41,8 +41,8 @@ def ground_truth(pool: dict[int, Any], number: int, canonical: int | None) -> st
     return "\n\n".join(parts)
 
 
-def grade(number: int, task: str, order: list[str]) -> tuple[dict[str, dict[str, Any]], Any]:
-    run = run_agent("judge", task, {}, [], label=f"{number}-judge")
+def grade(number: int, task: str, order: list[str], logs: Path) -> tuple[dict[str, dict[str, Any]], Any]:
+    run = run_agent("judge", task, {}, [], label=f"{number}-judge", logs=logs)
     by_label = {g["label"]: g for g in run.answer["grades"]}
     if sorted(by_label) != list(LABELS):
         raise TypeError(f"uv#{number}: the judge graded {sorted(by_label)}, not A, B and C")
@@ -99,7 +99,7 @@ def main() -> None:
         truth = ground_truth(pool, number, base.get("expect"))
         task = f"The issue:\n\n{ticket_text(pool[number])}\n\n===\n\nThe maintainers' replies:\n\n{truth}\n\n===\n\n{drafts}"
         try:
-            grades, run = grade(number, task, order)
+            grades, run = grade(number, task, order, out.with_suffix(""))
         except (RuntimeError, TypeError) as error:
             failed.append(number)
             print(f"ERROR uv#{number}: {error}")

@@ -56,11 +56,11 @@ the uv maintainers had replied, one was sent back for a redraft, three replies w
 Three of the replies in that record are second versions. The first ones, which our script had approved, told the user that
 the issue stays open (uv#17107, uv#23227) or that a maintainer must still confirm its status (uv#18063); a maintainer
 closes such an issue. The command now tells the solver and the reviewer that a known issue is closed as a duplicate, and
-we resumed the three triages with that, about 40 minutes later: the searches, the verdicts and uv#18063's first draft are
-the session's own, the replies and what was learned from them are new (`resumed_at`). The first versions are in git
-history (`53eb5ec`).
+we resumed the three triages with that, about 40 minutes later, in a fresh datapack with the same learnings: the searches,
+the verdicts and uv#18063's first draft are the session's own, the replies and what was learned from them are new
+(`resumed_at`). The first versions are in git history (`53eb5ec`).
 
-In these four the learning of the original issue would have been enough: triage also found what had just been learned from
+None of these four needed what was learned from another one of them. Triage did find what had just been learned from
 uv#13632 and uv#17107, but the earlier trial had recognised uv#18063 and uv#23227 without it. For a case where one new
 learning decides, see uv#11027 and uv#11300 [below](#results).
 
@@ -308,7 +308,8 @@ record of the replay above, and it has not been refreshed: some of its issues ha
 - In the replay the reviewer's verdict on a draft is recorded and does not block or rewrite it: it approved 3 of the 19
   drafts for recognised issues. In the triage command you see its points and can send the draft back.
 - What a learning says is as good as the agent that wrote it. The replay's learning of uv#1910 ends "Status: under
-  consideration", which no maintainer wrote. Read the learning that is shown before you approve.
+  consideration", which no maintainer wrote; the one of uv#17107 in the recorded session calls a subshell command a
+  workaround, which a maintainer had only tried out. Read the learning that is shown before you approve.
 - The local run stopped once on a fault in our own code (Meko's list tool returns the newest 20 memories, so an older
   learning looked missing). We fixed it and went on from the saved state, with the same learnings in a new datapack.
 - On Meko Cloud 4 of the 124 searches returned more text than Claude Code shows an agent, so those agents saw a part of

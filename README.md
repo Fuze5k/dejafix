@@ -17,8 +17,10 @@ took it or left it, and drafts the reply. Then you decide: approve, say what is 
 corrected answer becomes a learning that every agent of the datapack finds from then on. It never posts to GitHub.
 
 We tried it on the four repeats of the learned issues that the replay below never used. It recognised three. The
-fourth, uv#13632 ("Updating a package"), it answered from the docs (`results/v2-unseen.jsonl`). After uv#23227
-was approved, the next agent answered uv#17107 from that new learning as well.
+fourth, uv#13632 ("Updating a package"), it answered from the docs (`results/v2-unseen.jsonl`). The video shows two of
+them again, in a clean datapack and in the order they were opened (`results/v2-video.jsonl`): after uv#17107 was
+approved, the next agents answered uv#23227 from that new learning as well. These runs use the memory as it is today,
+so they show the command at work and are not part of the test below.
 
 Setup, on macOS or Linux, takes a [Meko](https://github.com/yugabyte/meko) server on your machine (no account), the
 [`gh` CLI](https://cli.github.com) logged in, and [Claude Code](https://docs.claude.com/en/docs/claude-code):
@@ -37,8 +39,8 @@ it. The crew knows astral-sh/uv only.
 
 **A correction first.** The first version of this project let maintainer replies into memory that were written after
 the repeat they helped to answer: in 10 of the 21 repeats, and in all of uv#6794's, the example we showed first. The
-replay now runs in the order things happened, and we ran the warm crew and the grading again. All numbers here are the new ones; the
-old records are in git history (`3bddb35`).
+replay now runs in the order things happened, and we ran the crew with memory and the grading again. The crew without
+memory and the stuffed prompt are still the first version's runs. The old records are in git history (`3bddb35`).
 
 The same 36 uv tickets, Claude Haiku 5.5 for every agent. Of the 20 repeats among them, 3 were opened before any
 maintainer had answered the original issue. No memory could hold that answer, so "right" leaves them out:
@@ -54,9 +56,9 @@ maintainer had answered the original issue. No memory could hold that answer, so
   each with the exact issue the maintainers linked. The crew without memory recognised none.
 - **The 3 early repeats.** uv#11027 and uv#16413 found nothing, as they would have on that day. uv#11300 was
   recognised, because nine days earlier the maintainers had answered uv#11027 with "tracked in uv#6794".
-- **A repeat costs 30% fewer tokens** than for the crew without memory (47.9k to 33.7k) and half the Meko calls. Over all
-  36 tickets the saving is 3%: first reports cost the same, and keeping the learnings up to date
-  costs 20 extra reviewer runs.
+- **A repeat costs 30% fewer tokens** than for the crew without memory (47.9k to 33.7k) and half the Meko calls. Over
+  all 36 tickets the saving is only 3%, because an issue memory does not know costs 27% more (46.9k to 59.8k): triage
+  reads the learnings its searches return, and the reviewer writes the maintainers' answer up and keeps it up to date.
 - **Replies.** On repeats of an answered issue the warm crew's reply matched what the maintainers said on 13 of 17; the
   crew without memory matched none. With the 3 early repeats that is 14 of 20, where the first version claimed 20 of
   20: its memory already held the later replies the judge compares with.
@@ -66,14 +68,14 @@ maintainer had answered the original issue. No memory could hold that answer, so
   chunks.
 - **Everything in one prompt** is as accurate on a history this small, and faster, at 5.5 times the tokens. That row is
   the first version's run, which held later replies too (that is how it names all 3 early repeats) and was not run again:
-  it costs 9M tokens. Its prompt grows by about 330
-  tokens with every earlier ticket and passes a 1M-token window at about 2,400; the crew's stays flat.
+  it costs 9M tokens. Its prompt grows by about 330 tokens with every earlier ticket and passes a 1M-token window at
+  about 2,400; the crew's stays flat.
 
 "Right": a repeat named an issue of the right duplicate cluster; a first report or an unrelated issue was not called a
 known one. Replies were graded blind (shuffled per ticket) by the same model against everything the maintainers ever
 said; the row shows each run's own grading pass, and the two passes gave the crew without memory 4 and 2, the stuffed
-prompt 18 and 21. Costs are API prices, prompt caching and learning updates included. `uv run python -m dejafix.numbers` counts
-every number on this page from `results/`.
+prompt 18 and 21. Costs are API prices, prompt caching and learning updates included. `uv run python -m
+dejafix.numbers` counts the numbers of the replay from `results/`.
 
 The dashboard shows each ticket with the agents' Meko calls, reasoning, plan and reply, and for every reused fix whose
 answer it was and when it was given: <https://fuze5k.github.io/dejafix/> (the same page is `docs/index.html`).
@@ -117,11 +119,11 @@ What this repository holds, and what it leaves on GitHub:
   calls, the learnings each search returned, and token counts:
   - `v2-warm-local.jsonl` and `v2-warm-cloud.jsonl`: the crew with memory, in date order, on the local Meko and on Meko
     Cloud; `v2-judge-local.jsonl` and `v2-judge-cloud.jsonl`: the blind grades of each run;
-  - `v2-unseen.jsonl`: the triage command on four issues outside the stream;
+  - `v2-unseen.jsonl`: the triage command on four issues outside the stream; `v2-video.jsonl`: the video's two runs;
   - `v2-warm-cloud.selflearning.json`: Meko Cloud's read of that datapack; `v2-postgres-queries.json`: the Postgres
     queries below and their answers;
   - `cold.jsonl` and `baseline.jsonl`: the crew without memory and the stuffed prompt, from the first version. The cold
-    crew reads no earlier replies, so dates do not touch its answers.
+    crew reads no earlier replies, so their dates do not touch it; both runs saw 9 issues under later titles.
 - The agents' text may quote a line of an issue or of the uv docs (the longest verbatim issue quote is 99
   characters).
 - Not here: issue bodies, comments and maintainer replies (`fetch_issues` reads them into `data/cache/` with your

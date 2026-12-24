@@ -71,6 +71,7 @@ def table(systems: dict[str, Records], early: list[int]) -> list[str]:
     timely = [n for n in common if n not in early]
     any_records = next(iter(systems.values()))
     repeats = [n for n in timely if any_records[n]["stream_role"] == "repeat"]
+    others = [n for n in timely if n not in repeats]
     lines = [
         (
             f"{len(common)} tickets every system has: {len(timely)} it could get right ({len(repeats)} repeats of an "
@@ -86,7 +87,8 @@ def table(systems: dict[str, Records], early: list[int]) -> list[str]:
             f"  {name}: right {right}/{len(timely)}, repeats exact {exact}/{len(repeats)}, early ones named "
             f"{found}; {cost['tokens'] / 1000:.1f}k tokens and {cost['seconds']:.0f} s a ticket, "
             f"${cost['usd']:.2f} in all, {cost['calls']:.1f} Meko calls; a repeat {per_repeat['tokens'] / 1000:.1f}k "
-            f"tokens, {per_repeat['calls']:.1f} calls"
+            f"tokens, {per_repeat['calls']:.1f} calls; any other issue "
+            f"{cost_of(records, others)['tokens'] / 1000:.1f}k tokens"
         )
     return lines
 

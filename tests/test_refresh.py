@@ -11,6 +11,7 @@ from conftest import FakeAgents, FakeMeko, issue, reply
 
 from dejafix import refresh, replay
 from dejafix.judge import load_records
+from dejafix.learnings_pack import learning_documents
 from dejafix.memory import CollectiveMemory, Learning, learning_text, newest_learnings, saved_learnings
 from dejafix.numbers import RESULTS
 
@@ -90,3 +91,14 @@ def test_the_shipped_learnings_are_up_to_date_and_the_replay_knows_nothing_of_it
     assert {1495, 4422, 5107, 10008} <= set(refreshed)
     used = {u["memory_id"] for r in replayed.values() for u in r["learnings_used"]}
     assert not used & {v["memory_id"] for r in refreshed.values() for v in saved_learnings(r)}
+
+
+def test_the_pack_to_share_holds_the_newest_learnings_with_their_dates() -> None:
+    files = ("v2-warm-local.jsonl", "v2-refresh.jsonl")
+    records = [r for file in files for r in load_records(RESULTS / file).values()]
+    documents = learning_documents(records)
+    assert len(documents) == 22
+    text = documents["uv-1495-learning-from-uv-1495.txt"]
+    assert text.startswith("Known issue uv#1495: (checked 2026-12-24) ")
+    assert "released in uv 0.11.25" in text
+    assert all("(also reported as" in t or "ed 20" in t[:60] for t in documents.values())

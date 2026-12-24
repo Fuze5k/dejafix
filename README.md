@@ -24,7 +24,7 @@ uv run python -m dejafix.load_docs --datapack dejafix-uv \
 ```
 
 `~/.local/bin` does not have to be on your PATH: the scripts look there. The last command loads uv's docs, pinned to one
-commit, and the crew's 22 learnings; it takes a minute or two and runs no agents.
+commit, and the crew's 22 learnings; it takes two to three minutes and runs no agents.
 
 ## Triage an issue
 
@@ -53,7 +53,7 @@ the uv maintainers had replied, one was sent back for a redraft, three replies w
 109k tokens, because an agent's first answer broke its format and the CLI's retries failed too, so it ran again.
 
 **Is a learning still true?** The learnings from the test end where the maintainers' words of that time end. Since then
-uv has shipped what four of the issues asked for (uv#1495, uv#4422, uv#5107, uv#10008). So
+four of the twelve original issues have been closed as completed (uv#1495, uv#4422, uv#5107, uv#10008). So
 
 ```sh
 uv run python -m dejafix.refresh --datapack dejafix-uv --check    # what is out of date; without --check it is rewritten
@@ -268,7 +268,7 @@ uv run python -m dejafix.amp --datapack dejafix-uv-v2-cloud --replay cold=result
 The writer endpoint of the Postgres cluster accepts only the address it was built from, and its password lives
 in that one process: a later run rebuilds the cluster.
 
-**A pack to query.** `dejafix.learnings_pack` copies a run's approved learnings into a datapack of their own, one
+**A pack to query.** `dejafix.learnings_pack` copies the newest learnings into a datapack of their own, one
 plain-text document per learning, with a link to its issue. The crew's conversations, which quote the issues, stay out.
 `dejafix-uv-learnings` is shared read-only at <https://cloud.mekodata.ai/share/o3dxj4ex9JQNVn-Kp1Dj7w>: sign in to a
 free Meko Cloud account to open it, then query it from Meko's web UI or any MCP client. It holds the 22 learnings of

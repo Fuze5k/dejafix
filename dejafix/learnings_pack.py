@@ -6,7 +6,8 @@ summary of the uv maintainers' public reply, with a link to the issue) and one d
 No conversation is made in it: the loader's conversation, which Meko needs on every call, lives in the account's
 default datapack, and the run checks that the pack holds no conversations and no memories.
 
-Usage: uv run python -m dejafix.learnings_pack --datapack dejafix-uv-learnings --replay results/v2-warm-cloud.jsonl
+Usage: uv run python -m dejafix.learnings_pack --datapack dejafix-uv-learnings \\
+    --learnings results/v2-warm-local.jsonl results/v2-refresh.jsonl
 """
 
 from __future__ import annotations
@@ -20,12 +21,13 @@ from typing import Any
 
 from dejafix.load_docs import STATE, conversation, document_state, ensure_datapack
 from dejafix.meko import Meko, MekoError, on_cloud
-from dejafix.memory import KNOWN_PREFIX, LEARNING_PREFIX, saved_learnings
+from dejafix.memory import LEARNING_PREFIX, learning_text, newest_learnings
 
 AGENT = "dejafix_publisher"
 REPO_URL = "https://github.com/Fuze5k/dejafix"
 ISSUE_URL = "https://github.com/astral-sh/uv/issues/{}"
 INDEX_TIMEOUT = 600
+RESULTS = Path(__file__).resolve().parent.parent / "results"
 DESCRIPTION = (
     "Known issues of astral-sh/uv that the DejaFix crew learned while replaying uv's issue history: one approved "
     "learning per document, written from the uv maintainers' public replies. " + REPO_URL
@@ -38,25 +40,19 @@ PROBES = {
 
 
 def learning_documents(records: list[dict[str, Any]]) -> dict[str, str]:
-    """File name -> text for each approved learning, worded as the replay filed it, with its source in the same
-    paragraph: Meko Cloud splits a document at blank lines, and a source line alone would be a chunk of its own."""
+    """File name -> text for the newest learning from each issue, worded as the crew's own memory has it, with its
+    source in the same paragraph: Meko Cloud splits a document at blank lines, and a source line alone would be a chunk
+    of its own."""
     documents: dict[str, str] = {}
-    for record in records:
-        if not (versions := saved_learnings(record)):
-            continue
-        newest = versions[-1]
+    for newest in newest_learnings(records):
         filed_under, reported_as = newest["filed_under"], newest["reported_as"]
-        body = KNOWN_PREFIX.sub("", newest["learning"].strip(), count=1)
-        if reported_as != filed_under:
-            body = f"(also reported as uv#{reported_as}) {body}"
-        name = f"uv-{filed_under}-learning-from-uv-{reported_as}.txt"
-        if name in documents:
-            raise ValueError(f"two learnings would share {name}")
-        documents[name] = (
-            f"{LEARNING_PREFIX.format(filed_under)} {body} "
+        checked = newest["checked_at"]
+        day, how = (checked, "checked") if checked else (newest["answered_at"], "answered")
+        documents[f"uv-{filed_under}-learning-from-uv-{reported_as}.txt"] = (
+            f"{learning_text(filed_under, reported_as, newest['learning'], day, how)} "
             f"Learned from the uv maintainers' reply on {ISSUE_URL.format(reported_as)}"
             + (f" (a report of {ISSUE_URL.format(filed_under)})" if reported_as != filed_under else "")
-            + ". Written by the DejaFix reviewer agent and saved only after that reply approved it.\n"
+            + ". Written by the DejaFix reviewer agent from what the maintainers wrote there.\n"
         )
     return documents
 
@@ -73,7 +69,8 @@ def about_document(count: int, source: str) -> str:
         "problem found it here instead of researching it again. Repeats are filed under the issue the maintainers "
         "linked them to.\n\n"
         "Ask it like a uv support desk, for example: 'How do I upgrade all dependencies in pyproject.toml?' The "
-        "learnings are as of the replay and can be out of date; the linked issue is the source.\n\n"
+        "date in a learning is the day of the maintainers' answer, or the day it was checked on GitHub; it can be out of "
+        "date since, and the linked issue is the source.\n\n"
         f"Source: {source} in {REPO_URL} (MIT). Issue texts and conversations are not included: uv's issues belong "
         "to their authors and are linked, not copied.\n"
     )
@@ -106,12 +103,18 @@ def upload(meko: Meko, ids: dict[str, str], documents: dict[str, str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--datapack", default="dejafix-uv-learnings")
-    parser.add_argument("--replay", type=Path, default=Path("results/v2-warm-cloud.jsonl"))
+    parser.add_argument(
+        "--learnings",
+        type=Path,
+        nargs="+",
+        default=[RESULTS / "v2-warm-local.jsonl", RESULTS / "v2-refresh.jsonl"],
+    )
     args = parser.parse_args()
 
-    records = [json.loads(line) for line in args.replay.read_text().splitlines()]
+    records = [json.loads(line) for path in args.learnings for line in path.read_text().splitlines()]
+    source = " and ".join(f"results/{path.name}" for path in args.learnings)
     documents = learning_documents(records)
-    documents["about-this-datapack.txt"] = about_document(len(documents), args.replay.as_posix())
+    documents["about-this-datapack.txt"] = about_document(len(documents), source)
     with Meko() as meko:
         datapack_id = ensure_datapack(meko, args.datapack)
         conversation_id = conversation(meko, "dejafix-setup", "DejaFix setup")
@@ -144,7 +147,7 @@ def main() -> None:
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     state[args.datapack] = {
         "datapack_id": datapack_id,
-        "learnings_from": args.replay.as_posix(),
+        "learnings_from": source,
         "where": "cloud",
     }
     STATE.write_text(json.dumps(state, indent=1) + "\n")

@@ -23,6 +23,13 @@ def test_a_learning_says_whose_answer_it_holds() -> None:
             assert Learning("m", text, "").reported_as == reported_as
 
 
+def test_a_learning_says_which_day_its_words_are_from() -> None:
+    dated = learning_text(1, 2, "x", "2025-05-01T12:00:00Z", "checked")
+    assert dated == "Known issue uv#1: (also reported as uv#2; checked 2025-05-01) x"
+    assert Learning("m", dated, "2026-01-01T00:00:00Z").day == "2025-05-01"
+    assert Learning("m", learning_text(1, 1, "x"), "2026-01-01T00:00:00Z").day == "2026-01-01"
+
+
 def test_readers_get_the_newest_version_of_each_report() -> None:
     meko = FakeMeko()
     memory = CollectiveMemory(meko, cloud=False)
@@ -59,7 +66,7 @@ def test_every_version_is_kept_in_the_record() -> None:
     ]
 
 
-def test_a_new_datapack_can_start_with_what_a_replay_learned() -> None:
+def test_a_new_datapack_starts_with_the_newest_answers_and_their_dates() -> None:
     first = {
         "learning_id": "a",
         "learning": "old",
@@ -78,14 +85,20 @@ def test_a_new_datapack_can_start_with_what_a_replay_learned() -> None:
         "learning_filed_under": 1,
         "learning_answered_at": "2025-02-01",
     }
-    records = [{"ticket": 1, **first, "updates": [update]}, {"ticket": 2, **other}, {"ticket": 3}]
+    replayed = [{"ticket": 1, **first, "updates": [update]}, {"ticket": 2, **other}, {"ticket": 3}]
     meko = FakeMeko()
-    assert restore(meko, records, IDS, cloud=False) == 3
+    assert restore(meko, replayed, IDS, cloud=False) == 2
     assert [m["data"] for m in meko.memories.values()] == [
-        "Known issue uv#1: old",
-        "Known issue uv#1: (also reported as uv#2) same",
-        "Known issue uv#1: (updated 2025-03-01) new",
+        "Known issue uv#1: (also reported as uv#2; answered 2025-02-01) same",
+        "Known issue uv#1: (answered 2025-03-01) new",
     ]
+
+    refreshed = {"ticket": 1, **first, "learning": "shipped", "learning_checked_at": "2026-12-24"}
+    meko = FakeMeko()
+    assert restore(meko, [refreshed, *replayed], IDS, cloud=False) == 2
+    texts = [learning.text for learning in CollectiveMemory(meko, cloud=False).learnings_of(1, IDS)]
+    assert "Known issue uv#1: (checked 2026-12-24) shipped" in texts
+    assert not any("old" in text or "new" in text for text in texts)
 
 
 @pytest.mark.parametrize("cloud", [False, True])

@@ -166,6 +166,7 @@ class FakeAgents:
         self.seen: list[tuple[int, str, str]] = []
         self.blind: set[int] = set()  # tickets whose triage does not recognise what it finds
         self.fail: list[str] = []  # labels whose next run fails
+        self.points: list[list[str]] = []  # what the reviewer objects to, draft by draft
 
     def run(
         self, role: str, task: str, ids: dict[str, str], tools_: list[str], label: str, **_: Any
@@ -210,7 +211,8 @@ class FakeAgents:
     def _reviewer(self, number: int, task: str) -> tuple[dict[str, Any], list[dict[str, Any]], str]:
         marker = "The uv maintainers' reply on this issue (the final word):\n"
         if marker not in task:
-            return {"approved": True, "learning": None}, [], task
+            points = self.points.pop(0) if self.points else []
+            return {"approved": not points, "problems": points, "learning": None}, [], task
         title = task.splitlines()[0]
         learning = f"Known issue uv#{number}: {title} -> {task.split(marker)[1]}"
         return {"approved": False, "learning": learning}, [], task

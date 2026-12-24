@@ -23,16 +23,20 @@ LEARNING_PREFIX = "Known issue uv#{}:"
 KNOWN_PREFIX = re.compile(r"^Known issue uv#\d+:\s*")
 TAGGED = re.compile(
     r"^Known issue uv#(?P<issue>\d+): "
-    r"(?:\((?:also reported as uv#(?P<reported>\d+))?(?:; )?(?:updated (?P<updated>\d{4}-\d\d-\d\d))?\) )?"
+    r"(?:\((?:also reported as uv#(?P<reported>\d+))?(?:; )?"
+    r"(?:(?P<how>updated|answered|checked) (?P<day>\d{4}-\d\d-\d\d))?\) )?"
 )
 INDEX_TIMEOUT = 600  # seconds for Meko Cloud to index a learning filed as a document
 
 
-def learning_text(filed_under: int, reported_as: int, learning: str, updated: str | None = None) -> str:
-    """The learning as it is saved. The pipeline sets the issue number, not the model."""
+def learning_text(
+    filed_under: int, reported_as: int, learning: str, at: str | None = None, how: str = "updated"
+) -> str:
+    """The learning as it is saved. The pipeline sets the issue number and the date, not the model. The date says
+    how old the words are: `updated` or `answered` by the maintainers on that day, or `checked` on GitHub then."""
     body = KNOWN_PREFIX.sub("", learning.strip(), count=1)
     tags = [f"also reported as uv#{reported_as}"] if reported_as != filed_under else []
-    tags += [f"updated {updated[:10]}"] if updated else []
+    tags += [f"{how} {at[:10]}"] if at else []
     return " ".join([LEARNING_PREFIX.format(filed_under), *([f"({'; '.join(tags)})"] if tags else []), body])
 
 
@@ -48,6 +52,24 @@ class Learning:
         match = TAGGED.match(self.text)
         return int(match["reported"] or match["issue"]) if match else None
 
+    @property
+    def issue(self) -> int | None:
+        """The issue it is filed under."""
+        match = TAGGED.match(self.text)
+        return int(match["issue"]) if match else None
+
+    @property
+    def day(self) -> str:
+        """The day its words are from: the one it is marked with, or else the day it was saved."""
+        match = TAGGED.match(self.text)
+        return (match and match["day"]) or self.created_at[:10]
+
+    @property
+    def checked(self) -> bool:
+        """Whether `dejafix.refresh` wrote it, from everything the maintainers had said."""
+        match = TAGGED.match(self.text)
+        return bool(match) and match["how"] == "checked"
+
 
 class CollectiveMemory:
     """The learnings of one datapack. `ids` gives the arguments every Meko call of the caller needs."""
@@ -62,19 +84,19 @@ class CollectiveMemory:
 
     def learnings_of(self, issue: int, ids: dict[str, str]) -> list[Learning]:
         """The learnings filed under `issue`: the newest written from each report of it, oldest report first."""
-        prefix = LEARNING_PREFIX.format(issue)
+        return [learning for learning in self.newest(ids) if learning.issue == issue]
+
+    def newest(self, ids: dict[str, str]) -> list[Learning]:
+        """The last version of every learning, one per report, in the order the reports were first learned."""
         found = sorted(
-            (
-                Learning(m["id"], m["data"], m.get("created_at") or "")
-                for m in self._promoted(ids)
-                if m["data"].startswith(prefix)
-            ),
+            (Learning(m["id"], m["data"], m.get("created_at") or "") for m in self._promoted(ids)),
             key=lambda learning: learning.created_at,
         )
-        newest: dict[int | None, Learning] = {}
+        newest: dict[tuple[int | None, int | None], Learning] = {}
         for learning in found:
-            # A dict keeps the place of the first version and takes the text of the last.
-            newest[learning.reported_as] = learning
+            if learning.issue is not None:
+                # A dict keeps the place of the first version and takes the text of the last.
+                newest[learning.issue, learning.reported_as] = learning
         return list(newest.values())
 
     def _promoted(self, ids: dict[str, str]) -> list[dict[str, Any]]:
@@ -139,7 +161,8 @@ class CollectiveMemory:
 
 def saved_learnings(record: dict[str, Any]) -> list[dict[str, Any]]:
     """Every version of the learning a replayed ticket gave, oldest first, as its record holds them. The runs
-    before 2026-12 have one version and no answer date."""
+    before 2026-12 have one version and no answer date; a refreshed learning (`dejafix.refresh`) has the day it was
+    checked on GitHub as well."""
     versions = [record, *record.get("updates", [])]
     return [
         {
@@ -147,6 +170,7 @@ def saved_learnings(record: dict[str, Any]) -> list[dict[str, Any]]:
             "reported_as": record["ticket"],
             "filed_under": v.get("learning_filed_under", record["ticket"]),
             "answered_at": v.get("learning_answered_at"),
+            "checked_at": v.get("learning_checked_at"),
             "learning": v["learning"],
         }
         for v in versions
@@ -154,17 +178,27 @@ def saved_learnings(record: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def newest_learnings(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The last version from each report, in the order they were learned: what a crew that starts today should know.
+    The older ones stay in the records; in the memory an answer that is no longer true could be found and quoted."""
+    versions = sorted(
+        (v for r in records for v in saved_learnings(r)),
+        key=lambda v: v["checked_at"] or v["answered_at"] or "",
+    )
+    newest = {v["reported_as"]: v for v in versions}
+    return sorted(newest.values(), key=lambda v: v["answered_at"] or "")
+
+
 def restore(meko: Meko, records: list[dict[str, Any]], ids: dict[str, str], *, cloud: bool) -> int:
-    """Put a recorded replay's learnings into another datapack, in the order they were learned, so a new crew
-    starts with what that one knew. No agent runs."""
+    """Put recorded learnings into another datapack, so a new crew starts with them: the newest from each report,
+    marked with its date. No agent runs."""
     memory = CollectiveMemory(meko, cloud=cloud)
-    learned = sorted((v for r in records for v in saved_learnings(r)), key=lambda v: v["answered_at"] or "")
-    seen: set[int] = set()
+    learned = newest_learnings(records)
     for version in learned:
         filed_under, reported_as = version["filed_under"], version["reported_as"]
-        updated = version["answered_at"] if reported_as in seen else None
-        seen.add(reported_as)
-        text = learning_text(filed_under, reported_as, version["learning"], updated)
+        checked = version["checked_at"]
+        day, how = (checked, "checked") if checked else (version["answered_at"], "answered")
+        text = learning_text(filed_under, reported_as, version["learning"], day, how)
         metadata = {
             "issue": filed_under,
             "reported_as": reported_as,

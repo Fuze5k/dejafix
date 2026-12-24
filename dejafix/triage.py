@@ -3,9 +3,10 @@
     uv run triage https://github.com/astral-sh/uv/issues/23227
 
 It reads the issue's title and text, shows what the crew's memory found and why the triage agent took it or left
-it, and the drafted reply. Then you, the maintainer, decide: approve the draft, say what is right instead, or skip.
-Only an approved or corrected answer becomes a learning, saved for every agent of the datapack. Nothing is ever
-posted to GitHub: the tool only reads the issue.
+it, and the drafted reply. Then you, the maintainer, decide: approve the draft, have it written again with the
+reviewer's points, say what is right instead, or skip. Only an approved or corrected answer becomes a learning,
+saved for every agent of the datapack. After your decision it says what the maintainers did with the issue on GitHub,
+if they did; the crew is never shown that. Nothing is ever posted to GitHub: the tool only reads the issue.
 """
 
 from __future__ import annotations
@@ -17,19 +18,23 @@ import re
 import sys
 import textwrap
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from dejafix.agents import RUNS
-from dejafix.fetch_issues import MAINTAINER, fetch_by_number, named_duplicate
+from dejafix.fetch_issues import MAINTAINER, canonical_of, fetch_by_number, named_duplicate
 from dejafix.github import GitHubError
 from dejafix.load_docs import loaded_datapack
 from dejafix.meko import Meko, MekoError
+from dejafix.memory import Learning
+from dejafix.refresh import closing, fetch_now, out_of_date
 from dejafix.replay import Crew, State, issue_number
 from dejafix.tickets import REPO, ticket_text
 
 ISSUE_URL = re.compile(r"^https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)/?(?:[?#].*)?$")
 WIDTH = 100
-CHOICES = {"y": "approve", "n": "correct", "s": "skip"}
+CHOICES = {"y": "approve", "r": "redraft", "n": "correct", "s": "skip"}
+MAX_REDRAFTS = 2
 
 
 def parse_url(url: str) -> int:
@@ -74,7 +79,7 @@ def show_search(triage: dict[str, Any]) -> None:
         print(f"    {'and ' if learnings else ''}{docs} passages of the uv docs")
 
 
-def show_verdict(record: dict[str, Any], triage: dict[str, Any], used: list[Any]) -> None:
+def show_verdict(record: dict[str, Any], triage: dict[str, Any], used: list[Learning]) -> None:
     named = record["triage"]["known_issue"]
     verdict = {"docs": "answered by the docs", "new": "new: it needs a maintainer"}
     known = bool(used)
@@ -83,9 +88,47 @@ def show_verdict(record: dict[str, Any], triage: dict[str, Any], used: list[Any]
     )
     say(f"Why: {triage['answer'].get('reasoning', '')}")
     for learning in used:
-        source = learning.reported_as
-        print(f"\n  Reused learning, written from the answer on uv#{source}:")
+        print(f"\n  Reused learning, written from the answer on uv#{learning.reported_as}:")
         say(learning.text, 4)
+
+
+def show_draft(record: dict[str, Any], redrafts: int) -> list[str]:
+    """The last draft and what the reviewer agent says of it. Returns the reviewer's points."""
+    print("\nDraft reply" + (", written again" if redrafts else ""))
+    say(record["reply"], 4)
+    if record["runs"][-1]["role"] != "reviewer":
+        return []
+    points = record["runs"][-1]["answer"].get("problems") or []
+    print(
+        f"\n  reviewer agent: {'no objection' if record['approved'] else 'objects'} (it advises, you decide)"
+    )
+    for point in points:
+        say(f"- {point}", 4)
+    return points
+
+
+def moved_on(used: list[Learning], named: int) -> str:
+    """What has happened to the known issue on GitHub since the learning was written, for the solver and for you."""
+    own = next((learning for learning in used if learning.reported_as == named), used[0])
+    issue = fetch_now(named)
+    if not (why := out_of_date(issue, own)):
+        return ""
+    return f"uv#{named} has moved on since that answer of {own.day}: {why}. On GitHub now: {closing(issue)}."
+
+
+def on_github(issue: dict[str, Any], known: int | None) -> str:
+    """What the maintainers have done with the issue, next to what the crew said."""
+    replied = sum(c["authorAssociation"] in MAINTAINER for c in issue["comments"]["nodes"])
+    original = canonical_of(issue, REPO)
+    if issue.get("stateReason") == "DUPLICATE" and original:
+        did = f"closed as a duplicate of uv#{original} on {issue['closedAt'][:10]}"
+        crew = (
+            "named the same issue" if known == original else f"had named uv#{known}" if known else "missed it"
+        )
+        return f"{did}. The crew {crew}."
+    if issue.get("closedAt"):
+        return f"closed on {issue['closedAt'][:10]}, not as a duplicate."
+    return f"still open, {replied} replies from the maintainers."
 
 
 def ask(prompt: str) -> str:
@@ -95,16 +138,16 @@ def ask(prompt: str) -> str:
         return ""
 
 
-def decide(preset: str | None, correction: str | None) -> tuple[str, str]:
+def decide(preset: str | None, correction: str | None, can_redraft: bool) -> tuple[str, str]:
     """The maintainer's decision: what to do, and their own words when they correct the draft."""
     if correction:
         return "correct", correction
     if preset:
         return preset, ""
     print()
-    while (
-        choice := ask("Approve this reply? [y] yes  [n] no, I'll say what is right  [s] skip: ").lower()[:1]
-    ) not in CHOICES:
+    redraft = "  [r] redraft with the reviewer's points" if can_redraft else ""
+    prompt = f"Approve this reply? [y] yes{redraft}  [n] no, I'll say what is right  [s] skip: "
+    while (choice := ask(prompt).lower()[:1]) not in CHOICES or (choice == "r" and not can_redraft):
         if not choice and not sys.stdin.isatty():
             return "skip", ""
     if CHOICES[choice] != "correct":
@@ -135,6 +178,7 @@ def main() -> None:
     choice.add_argument("--approve", action="store_const", const="approve", dest="preset", help="don't ask")
     choice.add_argument("--skip", action="store_const", const="skip", dest="preset", help="learn nothing")
     choice.add_argument("--correct", metavar="ANSWER", help="reject the draft: this is the right answer")
+    parser.add_argument("--record", type=Path, help="add this run, without the issue's text, to a file")
     args = parser.parse_args()
 
     number = parse_url(args.url)
@@ -142,7 +186,10 @@ def main() -> None:
         issue = fetch(number)
         datapack = loaded_datapack(args.datapack)
         with Meko() as meko:
-            run(meko, issue, datapack, args.preset, args.correct)
+            record = run(meko, issue, datapack, args.preset, args.correct)
+        if args.record:
+            with args.record.open("a") as f:
+                f.write(json.dumps(public_record(issue, record)) + "\n")
     except (GitHubError, MekoError, KeyError) as exc:
         raise SystemExit(f"triage: {exc.args[0] if exc.args else exc}") from exc
 
@@ -153,7 +200,7 @@ def run(
     number, now = issue["number"], datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     state = State(RUNS / f"triage-{number}-{now.replace(':', '')}")
     cloud = datapack.get("where") == "cloud"
-    crew = Crew(meko, datapack["datapack_id"], 4, memory=True, cloud=cloud, state=state)
+    crew = Crew(meko, datapack["datapack_id"], 4 + 2 * MAX_REDRAFTS, memory=True, cloud=cloud, state=state)
     print(f"uv#{number}: {issue['title']}")
     print(f"  opened {issue['createdAt'][:10]}, {issue['url']}")
     answered = sum(c["authorAssociation"] in MAINTAINER for c in issue["comments"]["nodes"])
@@ -166,35 +213,57 @@ def run(
     known = issue_number(record["triage"]["known_issue"]) if used else None
     show_search(triage)
     show_verdict(record, triage, used)
+    record["note"] = note = moved_on(used, known) if known else ""
+    if note:
+        print()
+        say(f"Note: {note}")
     print(f"\nsolver agent drafts a reply {'from it' if used else 'from the uv docs'} ...", flush=True)
-    crew.draft(issue, now, record, used)
-    solver = record["runs"][1]
-    print("\nDraft reply")
-    say(solver["answer"]["reply"], 4)
-    if len(record["runs"]) > 2:
-        problems = record["runs"][2]["answer"].get("problems") or []
-        print(f"\n  reviewer agent: {'no objection' if record['approved'] else 'objects'}")
-        for problem in problems:
-            say(f"- {problem}", 4)
+    crew.draft(issue, now, record, used, note)
+    points = show_draft(record, 0)
 
-    record_file = state.folder / "record.json"
-    record_file.write_text(json.dumps(record, indent=1))
-    action, words = decide(preset, correction)
+    redrafts = 0
+    while True:
+        (state.folder / "record.json").write_text(json.dumps(record, indent=1))
+        action, words = decide(preset, correction, bool(points) and redrafts < MAX_REDRAFTS)
+        if action != "redraft":
+            break
+        redrafts += 1
+        print("\nsolver agent writes it again with the reviewer's points ...", flush=True)
+        crew.redraft(issue, now, record, used, note)
+        points = show_draft(record, redrafts)
+    record |= {"decision": action, "maintainer_words": words}
     if action == "skip":
-        print("\nSkipped: nothing was learned, and nothing was posted to GitHub.")
-        return record
-    decision = solver["answer"]["reply"] if action == "approve" else words
+        print("\nSkipped: nothing was learned.")
+    else:
+        learn(crew, issue, record, known, now)
+    if answered or issue.get("closedAt"):
+        print(f"\nWhat the maintainers did on GitHub: {on_github(issue, known)}")
+    print("Nothing was posted to GitHub.")
+    spent = sum(run["tokens"] for run in state.runs.values())
+    print(
+        f"{len(state.runs)} agent runs, {spent / 1000:.1f}k tokens. Log: {state.folder.relative_to(RUNS.parent)}"
+    )
+    (state.folder / "record.json").write_text(json.dumps(record, indent=1))
+    return record
+
+
+def learn(crew: Crew, issue: dict[str, Any], record: dict[str, Any], known: int | None, now: str) -> None:
+    """Your answer becomes a learning; when the crew had missed a known issue, its searches are run again."""
+    number, action, words = issue["number"], record["decision"], record["maintainer_words"]
+    solver = [run for run in record["runs"] if run["role"] == "solver"][-1]
+    decision = record["reply"] if action == "approve" else words
     link = filed_under(action, words, issue, known)
     print("\nreviewer agent writes the learning from your answer ...", flush=True)
-    text = ticket_text(issue)
-    reviewer = crew.review(text, solver["answer"], decision, number, now, f"{number}-decision")
+    label = f"{number}-decision"
+    reviewer = crew.review(ticket_text(issue), solver["answer"], decision, number, now, label)
+    record["runs"].append(reviewer)
     learning = reviewer["answer"].get("learning")
     if not learning:
         print("The reviewer found nothing to learn in it. Nothing was saved.")
-        return record
-    queries = [c["query"] for c in triage["calls"] if c["tool"] == "context_search"]
-    note = crew.save(f"{number}-decision", link, learning, number, now, queries if known is None else None)
-    record |= {"decision": action, "learning": learning, "learning_filed_under": link or number} | note
+        return
+    queries = [c["query"] for c in record["runs"][0]["calls"] if c["tool"] == "context_search"]
+    note = crew.save(label, link, learning, number, now, queries if known is None else None)
+    record |= {"learning": learning, "learning_filed_under": link or number} | note
     print(f"\nLearned, for every agent of this datapack (memory {note['learning_id'][:8]}):")
     saved = crew.collective.learnings_of(link or number, crew.harness_ids())
     say(next(item.text for item in saved if item.memory_id == note["learning_id"]), 4)
@@ -205,13 +274,43 @@ def run(
             queries, shortfall["rank_before"], shortfall["rank_after"], strict=True
         ):
             print(f"    {before or 'not found'} -> {after or 'not found'}  {textwrap.shorten(query, 70)}")
-    print("\nNothing was posted to GitHub.")
-    spent = sum(run["tokens"] for run in state.runs.values())
-    print(
-        f"{len(state.runs)} agent runs, {spent / 1000:.1f}k tokens. Log: {state.folder.relative_to(RUNS.parent)}"
-    )
-    record_file.write_text(json.dumps(record, indent=1))
-    return record
+
+
+def public_record(issue: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    """The run as `results/` keeps it: what the agents did and said, without the issue's text or the maintainers'
+    words; those stay on GitHub."""
+    triage, solvers = record["runs"][0], [r for r in record["runs"] if r["role"] == "solver"]
+    checks = [r for r in record["runs"] if r["role"] == "reviewer"][: len(solvers)]
+    known = issue_number(record["triage"]["known_issue"]) if record["learnings_used"] else None
+    return {
+        "ticket": issue["number"],
+        "title": issue["title"],
+        "opened": issue["createdAt"][:10],
+        "recorded_at": record["opened_at"],
+        "verdict": record["triage"]["verdict"],
+        "known_issue": known,
+        "reasoning": triage["answer"].get("reasoning"),
+        "searches": [{"query": c.get("query"), **(c.get("found") or {})} for c in triage["calls"]],
+        "answered_from": [u["from_ticket"] for u in record["learnings_used"]],
+        "note": record["note"],
+        "drafts": [
+            {"reply": solver["answer"]["reply"]}
+            | (
+                {"approved": check["answer"].get("approved"), "problems": check["answer"].get("problems")}
+                if known
+                else {}
+            )
+            for solver, check in zip(solvers, [*checks, *([{"answer": {}}] * len(solvers))], strict=False)
+        ],
+        "decision": record["decision"],
+        "maintainer_words": record["maintainer_words"],
+        **{k: record[k] for k in ("learning", "learning_filed_under", "shortfall") if k in record},
+        "on_github": on_github(issue, known),
+        "runs": [
+            {k: run[k] for k in ("role", "tokens", "seconds", "cost_usd", "tool_calls", "turns", "cli")}
+            for run in record["runs"]
+        ],
+    }
 
 
 if __name__ == "__main__":

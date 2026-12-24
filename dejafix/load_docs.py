@@ -1,10 +1,12 @@
 """Load a repository's Markdown docs, pinned to one commit, into a Meko datapack's knowledge base.
 
 Usage: uv run python -m dejafix.load_docs --datapack dejafix-uv
-       uv run python -m dejafix.load_docs --datapack dejafix-uv --learnings results/v2-warm-local.jsonl
+       uv run python -m dejafix.load_docs --datapack dejafix-uv \
+           --learnings results/v2-warm-local.jsonl results/v2-refresh.jsonl
 
-With --learnings the datapack also gets the learnings a recorded replay saved: the crew then starts with them,
-without running the replay.
+With --learnings the datapack also gets the learnings of recorded runs, the newest from each issue: the crew then
+starts with them, without running the replay. The replay's learnings end where its words end; `v2-refresh.jsonl` holds
+the ones that `dejafix.refresh` brought up to date with GitHub.
 
 Every datapack gets the same docs (one pinned commit, DOCS_REF), so runs on different datapacks compare.
 """
@@ -16,7 +18,7 @@ import json
 import time
 from pathlib import Path
 
-from dejafix.github import rest
+from dejafix.github import GitHubError, rest
 from dejafix.meko import Meko, MekoError, on_cloud
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "cache"
@@ -86,9 +88,16 @@ def main() -> None:
     parser.add_argument("--folder", default="docs")
     parser.add_argument("--datapack", default="dejafix-uv")
     parser.add_argument(
-        "--learnings", type=Path, help="a replay's records: also save the learnings they hold"
+        "--learnings", type=Path, nargs="+", help="recorded runs: also save the learnings they hold"
     )
     args = parser.parse_args()
+    try:
+        load(args)
+    except (GitHubError, MekoError) as exc:
+        raise SystemExit(f"load_docs: {exc}") from exc
+
+
+def load(args: argparse.Namespace) -> None:
 
     sha, files = fetch_docs(args.repo, args.ref, args.folder)
     print(f"{len(files)} docs from {args.repo}@{sha[:12]}")
@@ -126,12 +135,12 @@ def main() -> None:
         # Here, not at the top: the memory module needs this one.
         from dejafix.memory import restore
 
-        records = [json.loads(line) for line in args.learnings.read_text().splitlines()]
+        records = [json.loads(line) for path in args.learnings for line in path.read_text().splitlines()]
         with Meko() as meko:
             count = restore(meko, records, ids | {"agent_id": "reviewer_agent"}, cloud=where == "cloud")
-        print(f"{count} learnings from {args.learnings}")
+        print(f"{count} learnings from {', '.join(map(str, args.learnings))}")
     print(
-        f"datapack {args.datapack}: {info.get('knowledge_chunk_count')} chunks from {len(files)} files -> {STATE}"
+        f"datapack {args.datapack} is ready: {info.get('knowledge_chunk_count')} chunks from {len(files)} docs"
     )
 
 

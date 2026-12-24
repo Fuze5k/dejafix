@@ -185,11 +185,14 @@ class Crew:
         }
         return record, used
 
-    def draft(self, issue: dict[str, Any], at: str, record: dict[str, Any], used: list[Learning]) -> None:
-        """The reply: from the learning, or from the docs; one that reuses a learning is reviewed against it."""
+    def draft(
+        self, issue: dict[str, Any], at: str, record: dict[str, Any], used: list[Learning], note: str = ""
+    ) -> None:
+        """The reply: from the learning, or from the docs; one that reuses a learning is reviewed against it.
+        `note` says what has happened to the known issue since (the triage command's; the replay gives none)."""
         number = issue["number"]
         text = ticket_text(as_of(issue, at))
-        learning = "\n\n".join(item.text for item in used)
+        learning = "\n\n".join([*(item.text for item in used), *([note] if note else [])])
         if used:
             solver_task = f"{text}\n\nKnown issue's learning:\n{learning}"
             solver = self._run("solver", number, at, solver_task, tools=[])
@@ -207,6 +210,39 @@ class Crew:
             reviewer = self._run("reviewer", number, at, review_task)
             record["runs"].append(reviewer)
             record["approved"] = reviewer["answer"].get("approved")
+
+    def redraft(
+        self, issue: dict[str, Any], at: str, record: dict[str, Any], used: list[Learning], note: str = ""
+    ) -> None:
+        """The solver writes the reply again with the reviewer's points on it, and the reviewer checks it again.
+        Only the triage command asks for this: in the replay the reviewer's verdict is recorded and nothing more."""
+        number = issue["number"]
+        text = ticket_text(as_of(issue, at))
+        learning = "\n\n".join([*(item.text for item in used), *([note] if note else [])])
+        solver, reviewer = record["runs"][-2:]
+        points = "\n".join(f"- {point}" for point in reviewer["answer"].get("problems") or [])
+        turn = sum(run["role"] == "solver" for run in record["runs"]) + 1
+        solver = self._run(
+            "solver",
+            number,
+            at,
+            f"{text}\n\nKnown issue's learning:\n{learning}"
+            f"\n\nYour earlier draft:\n{json.dumps(solver['answer'])}\n\nThe reviewer's points on it:\n{points}"
+            "\n\nWrite the reply again. Settle these points, and leave out what the learning does not say.",
+            tools=[],
+            label=f"{number}-solver-{turn}",
+        )
+        reviewer = self._run(
+            "reviewer",
+            number,
+            at,
+            f"{text}\n\nSolver's draft:\n{json.dumps(solver['answer'])}"
+            f"\n\nThe approved learning it reuses:\n{learning}",
+            label=f"{number}-reviewer-{turn}",
+        )
+        record["runs"] += [solver, reviewer]
+        record["reply"] = solver["answer"].get("reply")
+        record["approved"] = reviewer["answer"].get("approved")
 
     def opened(self, issue: dict[str, Any], at: str, steps: str = "full") -> dict[str, Any]:
         """An issue comes in: triage, a draft, and for a known issue the review against its learning."""

@@ -34,7 +34,7 @@ from typing import Any
 from dejafix.agents import RUNS, run_agent
 from dejafix.load_docs import loaded_datapack
 from dejafix.meko import Meko
-from dejafix.memory import CollectiveMemory, learning_text
+from dejafix.memory import CollectiveMemory, Learning, learning_text
 from dejafix.tickets import (
     Event,
     as_of,
@@ -96,7 +96,7 @@ class Crew:
         self.state = state
         self.tools = [t["name"] for t in meko.tools()]
 
-    def _harness_ids(self) -> dict[str, str]:
+    def harness_ids(self) -> dict[str, str]:
         ids = {"datapack_id": self.datapack_id, "agent_id": "dejafix_harness"}
         ids["conversation_id"] = self._conversation("dejafix_harness", 0, "Replay reports")
         return ids
@@ -166,18 +166,13 @@ class Crew:
         self.state.write()
         return self.state.runs[label]
 
-    def opened(self, issue: dict[str, Any], at: str, steps: str = "full") -> dict[str, Any]:
-        """An issue comes in: triage, a draft, and for a known issue the review against its learning."""
+    def look(self, issue: dict[str, Any], at: str) -> tuple[dict[str, Any], list[Learning]]:
+        """Triage: is it a known issue? The ticket's record so far, and the learnings of the issue it named."""
         number = issue["number"]
-        text = ticket_text(as_of(issue, at))
-        triage = self._run("triage", number, at, text)
-        runs = [triage]
+        triage = self._run("triage", number, at, ticket_text(as_of(issue, at)))
         named = issue_number(triage["answer"].get("known_issue"))
         claims_known = triage["answer"].get("verdict") == "known" and named is not None
-        used = (
-            self.collective.learnings_of(named, self._harness_ids()) if self.memory and claims_known else []
-        )
-        learning = "\n\n".join(item.text for item in used)
+        used = self.collective.learnings_of(named, self.harness_ids()) if self.memory and claims_known else []
         record: dict[str, Any] = {
             "ticket": number,
             "memory": self.memory,
@@ -186,26 +181,38 @@ class Crew:
             | {"learning_found": bool(used)},
             # Which learnings the crew answered from, and which issue's maintainers they were written from.
             "learnings_used": [{"memory_id": u.memory_id, "from_ticket": u.reported_as} for u in used],
+            "runs": [triage],
         }
+        return record, used
+
+    def draft(self, issue: dict[str, Any], at: str, record: dict[str, Any], used: list[Learning]) -> None:
+        """The reply: from the learning, or from the docs; one that reuses a learning is reviewed against it."""
+        number = issue["number"]
+        text = ticket_text(as_of(issue, at))
+        learning = "\n\n".join(item.text for item in used)
+        if used:
+            solver_task = f"{text}\n\nKnown issue's learning:\n{learning}"
+            solver = self._run("solver", number, at, solver_task, tools=[])
+        else:
+            solver_task = f"{text}\n\nTriage result:\n{json.dumps(record['runs'][0]['answer'])}"
+            solver = self._run("solver", number, at, solver_task)
+        record["runs"].append(solver)
+        record["reply"] = solver["answer"].get("reply")
+        record["maintainer_needed"] = not used
+        if used:
+            review_task = (
+                f"{text}\n\nSolver's draft:\n{json.dumps(solver['answer'])}"
+                f"\n\nThe approved learning it reuses:\n{learning}"
+            )
+            reviewer = self._run("reviewer", number, at, review_task)
+            record["runs"].append(reviewer)
+            record["approved"] = reviewer["answer"].get("approved")
+
+    def opened(self, issue: dict[str, Any], at: str, steps: str = "full") -> dict[str, Any]:
+        """An issue comes in: triage, a draft, and for a known issue the review against its learning."""
+        record, used = self.look(issue, at)
         if steps == "full":
-            if used:
-                solver_task = f"{text}\n\nKnown issue's learning:\n{learning}"
-                solver = self._run("solver", number, at, solver_task, tools=[])
-            else:
-                solver_task = f"{text}\n\nTriage result:\n{json.dumps(triage['answer'])}"
-                solver = self._run("solver", number, at, solver_task)
-            runs.append(solver)
-            record["reply"] = solver["answer"].get("reply")
-            record["maintainer_needed"] = not used
-            if used:
-                review_task = (
-                    f"{text}\n\nSolver's draft:\n{json.dumps(solver['answer'])}"
-                    f"\n\nThe approved learning it reuses:\n{learning}"
-                )
-                reviewer = self._run("reviewer", number, at, review_task)
-                runs.append(reviewer)
-                record["approved"] = reviewer["answer"].get("approved")
-        record["runs"] = runs
+            self.draft(issue, at, record, used)
         return record
 
     def replied(self, issue: dict[str, Any], at: str, record: dict[str, Any]) -> bool:
@@ -222,42 +229,19 @@ class Crew:
             return False
         first = seen is None
         solver = next(r for r in record["runs"] if r["role"] == "solver")
-        task = (
-            f"{ticket_text(past)}\n\nSolver's draft:\n{json.dumps(solver['answer'])}"
-            f"\n\nThe uv maintainers' reply on this issue (the final word):\n{replies}"
-        )
         label = f"{number}-reviewer" if first else f"{number}-reviewer-{at.replace(':', '')}"
-        reviewer = self._run("reviewer", number, at, task, label=label)
+        reviewer = self.review(ticket_text(past), solver["answer"], replies, number, at, label)
         learning = reviewer["answer"].get("learning")
-        filed_under = link or number
         note: dict[str, Any] = {}
         if self.memory and learning:
-            note = {
-                "learning": learning,
-                "learning_filed_under": filed_under,
-                # The date of the newest maintainers' words in it: nothing opened before this could know it.
-                "learning_answered_at": at,
-            }
             triage = next(r for r in record["runs"] if r["role"] == "triage")
             queries = [c["query"] for c in triage["calls"] if c["tool"] == "context_search"]
-            ids = self._harness_ids()
-            # The maintainers' duplicate link comes after the crew answered: it is the human correction. A miss
-            # of an issue the memory had (a shortfall) is filed under that issue, so the next report worded like
-            # this one finds it; the triage's own searches, run again, show the gain.
-            missed = first and link is not None and label not in self.state.saved
-            if missed and self.collective.learnings_of(link, ids):
-                self.state.ranks[label] = self.collective.ranks(link, queries, ids)
-            shortfall = label in self.state.ranks
-            note["learning_id"] = self._save(label, filed_under, learning, number, at, None if first else at)
-            if shortfall:
-                note["shortfall"] = {
-                    "canonical": link,
-                    "queries": queries,
-                    "rank_before": self.state.ranks[label],
-                    "rank_after": self.collective.ranks(link, queries, ids),
-                }
-                if self.cloud:
-                    note["shortfall"]["selflearning"] = self.verify_searches(queries)
+            note = {
+                "learning": learning,
+                "learning_filed_under": link or number,
+                # The date of the newest maintainers' words in it: nothing opened before this could know it.
+                "learning_answered_at": at,
+            } | self.save(label, link, learning, number, at, queries if first else None, update=not first)
         if first:
             record |= note
             record["answered_at"] = at
@@ -268,13 +252,54 @@ class Crew:
         record["answer_seen"] = [replies, link]
         return True
 
+    def review(
+        self, text: str, draft: dict[str, Any], decision: str, number: int, at: str, label: str
+    ) -> dict[str, Any]:
+        """The reviewer judges the draft against the maintainers' decision and writes the learning from it."""
+        task = (
+            f"{text}\n\nSolver's draft:\n{json.dumps(draft)}"
+            f"\n\nThe uv maintainers' reply on this issue (the final word):\n{decision}"
+        )
+        return self._run("reviewer", number, at, task, label=label)
+
+    def save(
+        self,
+        label: str,
+        link: int | None,
+        learning: str,
+        number: int,
+        at: str,
+        missed_by: list[str] | None = None,
+        *,
+        update: bool = False,
+    ) -> dict[str, Any]:
+        """Save an approved learning, and show what it changed when the crew had missed a known issue.
+
+        It is filed under the issue the maintainers' duplicate link names (then it is another report of that
+        issue), or else under its own number. `missed_by` holds the searches of a triage that recognised
+        nothing: when the memory did have the linked issue (a shortfall), the link is the human correction, and
+        the same searches, run before and after, show the gain."""
+        ids = self.harness_ids()
+        missed = missed_by is not None and link is not None and label not in self.state.saved
+        if missed and self.collective.learnings_of(link, ids):
+            self.state.ranks[label] = self.collective.ranks(link, missed_by, ids)
+        saved = self._save(label, link or number, learning, number, at, at if update else None)
+        note: dict[str, Any] = {"learning_id": saved}
+        if label in self.state.ranks:
+            note["shortfall"] = {
+                "canonical": link,
+                "queries": missed_by,
+                "rank_before": self.state.ranks[label],
+                "rank_after": self.collective.ranks(link, missed_by, ids),
+            }
+            if self.cloud:
+                note["shortfall"]["selflearning"] = self.verify_searches(missed_by)
+        return note
+
     def _save(
         self, label: str, filed_under: int, learning: str, reported_as: int, at: str, updated: str | None
     ) -> str:
-        """The maintainers' reply is the approval: save the learning and promote it into collective memory.
-
-        It is filed under the issue the maintainers' duplicate link points at: its own, or the one they closed
-        it against (then it is another report of that issue)."""
+        """The maintainers' reply is the approval: save the learning and promote it into collective memory."""
         text = learning_text(filed_under, reported_as, learning, updated)
         ids = self._ids("reviewer", reported_as)
         if label not in self.state.saved:
@@ -294,7 +319,7 @@ class Crew:
     def verify_searches(self, queries: list[str]) -> list[dict[str, Any]]:
         """Meko Cloud's own replay of the triage's searches now that the learning is filed: its band before
         (from the search log) and after (selflearning_verify)."""
-        ids = self._harness_ids()
+        ids = self.harness_ids()
         base = {"datapack_id": ids["datapack_id"], "conversation_id": ids["conversation_id"]}
         rows = self.meko.call("selflearning_query_log", **base, band="all", last="1d")["rows"]
         checks: list[dict[str, Any]] = []
@@ -309,13 +334,13 @@ class Crew:
 
     def selflearning_status(self) -> dict[str, Any]:
         """Meko Cloud's read of the datapack's context quality: strong and weak searches, and its to-dos."""
-        ids = self._harness_ids()
+        ids = self.harness_ids()
         return self.meko.call(
             "selflearning_status", datapack_id=ids["datapack_id"], conversation_id=ids["conversation_id"]
         )
 
     def save_report(self, records: list[dict[str, Any]], name: str) -> dict[str, Any]:
-        ids = self._harness_ids()
+        ids = self.harness_ids()
         payload = json.dumps(records, indent=1).encode()
         return self.meko.call(
             "artifact_put",

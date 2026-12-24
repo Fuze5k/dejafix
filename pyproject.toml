@@ -9,6 +9,9 @@ dependencies = [
     "psycopg[binary]>=3.2",
 ]
 
+[project.scripts]
+triage = "dejafix.triage:main"
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
@@ -18,3 +21,13 @@ dev = [
 [tool.ruff]
 line-length = 110
 target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""

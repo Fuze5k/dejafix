@@ -177,6 +177,8 @@ def run(
         for problem in problems:
             say(f"- {problem}", 4)
 
+    record_file = state.folder / "record.json"
+    record_file.write_text(json.dumps(record, indent=1))
     action, words = decide(preset, correction)
     if action == "skip":
         print("\nSkipped: nothing was learned, and nothing was posted to GitHub.")
@@ -208,7 +210,7 @@ def run(
     print(
         f"{len(state.runs)} agent runs, {spent / 1000:.1f}k tokens. Log: {state.folder.relative_to(RUNS.parent)}"
     )
-    (state.folder / "record.json").write_text(json.dumps(record, indent=1))
+    record_file.write_text(json.dumps(record, indent=1))
     return record
 
 

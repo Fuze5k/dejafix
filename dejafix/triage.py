@@ -178,7 +178,12 @@ def main() -> None:
     choice.add_argument("--approve", action="store_const", const="approve", dest="preset", help="don't ask")
     choice.add_argument("--skip", action="store_const", const="skip", dest="preset", help="learn nothing")
     choice.add_argument("--correct", metavar="ANSWER", help="reject the draft: this is the right answer")
-    parser.add_argument("--record", type=Path, help="add this run, without the issue's text, to a file")
+    parser.add_argument(
+        "--record",
+        type=Path,
+        default=os.environ.get("DEJAFIX_RECORD"),
+        help="add this run, without the issue's text, to a file",
+    )
     args = parser.parse_args()
 
     number = parse_url(args.url)

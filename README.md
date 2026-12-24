@@ -229,6 +229,8 @@ uv's known issues, not a record of the replay above.
   approved 3 of the 19 drafts for recognised issues.
 - The local run stopped once on a fault in our own code (Meko's list tool returns the newest 20 memories, so an older
   learning looked missing). We fixed it and went on from the saved state, with the same learnings in a new datapack.
+- On Meko Cloud 4 of the 124 searches returned more text than Claude Code shows an agent, so those agents saw a part of
+  it or an error. The three tickets concerned came out right.
 - The crew triages and answers. It does not write patches.
 
 ## Licence

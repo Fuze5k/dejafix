@@ -212,7 +212,8 @@ def learnings_found(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 ]
             except (json.JSONDecodeError, KeyError, TypeError):
                 # An error, or a reply over the CLI's size limit: the agent did not see the chunks either.
-                found[block["tool_use_id"]] = {"error": text[:120]} if "rror" in text[:20] else {}
+                error = text.split(" Output has been saved to")[0][:120]  # the rest is a path on this machine
+                found[block["tool_use_id"]] = {"error": error} if "rror" in text[:20] else {}
                 continue
             chunks = (results.get("knowledge_base") if isinstance(results, dict) else results) or []
             found[block["tool_use_id"]] = {

@@ -85,6 +85,19 @@ def test_the_record_says_which_learnings_a_search_returned(claude: Path, wrapped
     ]
 
 
+def test_an_oversized_reply_is_recorded_without_the_local_path(claude: Path) -> None:
+    text = "Error: result (64,002 characters) exceeds maximum allowed tokens. Output has been saved to /home/me/x"
+    events = [
+        {
+            "type": "user",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": text}]},
+        }
+    ]
+    assert agents.learnings_found(events) == {
+        "1": {"error": "Error: result (64,002 characters) exceeds maximum allowed tokens."}
+    }
+
+
 def test_a_garbled_answer_gets_one_fresh_run_and_both_are_paid_for(claude: Path) -> None:
     write(claude, 0, [result(subtype=agents.SCHEMA_FAILED, is_error=True)])
     write(claude, 1, [result(structured_output={"verdict": "new"})])

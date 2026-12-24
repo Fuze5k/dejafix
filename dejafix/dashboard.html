@@ -202,10 +202,11 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
 <script>
 "use strict";
 const DATA = JSON.parse(document.getElementById("data").textContent);
-const NAMES = { warm: "Warm crew (Meko memory)", cold: "Cold crew (no memory)", baseline: "Stuffed prompt (no Meko, first version's run)" };
+const NAMES = { warm: "Warm crew (Meko memory)", cold: "Cold crew (no memory)", baseline: "Stuffed prompt (v1 run)" };
 const SHORT = { warm: "Warm", cold: "Cold", baseline: "Stuffed" };
 const ORDER = ["warm", "cold", "baseline"];
-const KINDS = [["repeat", "Repeats"], ["first", "First reports"], ["new", "Unrelated"]];
+const KINDS = [["repeat", "Repeats"], ["early", "Early repeats"], ["first", "First reports"], ["new", "Unrelated"]];
+const kindOf = (t) => t.early ? "early" : t.role;
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -291,7 +292,7 @@ function chart() {
   const old = container.querySelector("svg");
   if (old) old.remove();
   const groups = KINDS.map(([kind, label]) => {
-    const rows = common.filter((t) => t.role === kind);
+    const rows = common.filter((t) => kindOf(t) === kind);
     return { kind, label, n: rows.length, values: ORDER.map((s) => ({ s, v: avg(rows, (t) => t.systems[s].tokens) })) };
   }).filter((g) => g.n);
   const max = Math.max(...groups.flatMap((g) => g.values.map((x) => x.v)));
@@ -353,14 +354,14 @@ chart();
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(chart, 150); });
 document.getElementById("chart-caption").textContent =
-  `Average over the ${common.length} tickets all three systems ran, by kind. All runs used the same model and docs.` +
+  `Average over the ${common.length} tickets all three systems ran, by kind; an early repeat was opened before any answer. All runs used the same model and docs.` +
   (DATA.note ? ` ${DATA.note}` : "");
 
 // Comparison table
 (function compare() {
   const table = document.getElementById("compare");
-  const head = ["System", "Right", "Repeats, exact", "Tokens per ticket", "Cost", "Time per ticket", "Meko calls"];
-  if (judged.length) head.push("Replies match / partial", "Wrong claims");
+  const head = ["System", "Right", "Repeats, exact", "Tokens a ticket", "Cost", "Time", "Meko calls"];
+  if (judged.length) head.push("Replies matching", "Wrong claims");
   table.append(el("thead", {}, el("tr", {}, head.map((h, i) => el("th", { class: i ? "num" : "", scope: "col" }, h)))));
   const body = el("tbody");
   for (const s of ORDER) {
@@ -375,7 +376,7 @@ document.getElementById("chart-caption").textContent =
       el("td", { class: "num" }, s === "baseline" ? "–" : st.calls.toFixed(1)),
     ];
     if (judged.length) {
-      cells.push(el("td", { class: "num" }, `${st.match} / ${st.partial} of ${st.judged}`), el("td", { class: "num" }, st.wrong));
+      cells.push(el("td", { class: "num" }, `${st.match}/${st.judged}`), el("td", { class: "num" }, st.wrong));
     }
     body.append(el("tr", {}, cells));
   }

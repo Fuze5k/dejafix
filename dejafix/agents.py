@@ -205,7 +205,11 @@ def learnings_found(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             reply = block.get("content")
             text = reply if isinstance(reply, str) else "".join(part.get("text", "") for part in reply or [])
             try:
-                results = json.loads(json.loads(text)["result"])["results"]
+                found_text = json.loads(text)
+                # The local Meko's reply comes wrapped in a `result` string, Meko Cloud's does not.
+                results = (json.loads(found_text["result"]) if "result" in found_text else found_text)[
+                    "results"
+                ]
             except (json.JSONDecodeError, KeyError, TypeError):
                 # An error, or a reply over the CLI's size limit: the agent did not see the chunks either.
                 found[block["tool_use_id"]] = {"error": text[:120]} if "rror" in text[:20] else {}

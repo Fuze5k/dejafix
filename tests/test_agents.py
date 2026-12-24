@@ -39,12 +39,13 @@ def result(**fields: object) -> dict[str, object]:
     return {"type": "result", "usage": usage, "total_cost_usd": 0.5, "num_turns": 2} | fields
 
 
-def search(chunks: list[str]) -> list[dict[str, object]]:
-    """A search and its reply, as Claude Code logs them."""
+def search(chunks: list[str], *, wrapped: bool = True) -> list[dict[str, object]]:
+    """A search and its reply, as Claude Code logs them: wrapped from the local Meko, bare from Meko Cloud."""
     found = {"results": {"knowledge_base": [{"chunk_text": c, "distance": 0.4} for c in chunks]}}
     call = {"type": "tool_use", "id": "u1", "name": "mcp__meko__context_search"}
     call["input"] = {"query": "q", "datapack_id": "pack", "force_source": "knowledge_base"}
-    block = {"type": "tool_result", "tool_use_id": "u1", "content": json.dumps({"result": json.dumps(found)})}
+    text = json.dumps({"result": json.dumps(found)} if wrapped else found)
+    block = {"type": "tool_result", "tool_use_id": "u1", "content": text}
     return [
         {"type": "assistant", "message": {"content": [call]}},
         {"type": "user", "message": {"content": [block]}},
@@ -68,8 +69,11 @@ def test_an_agent_gets_only_its_own_tools(claude: Path) -> None:
     assert run.answer == {"verdict": "new"} and run.tokens == 40
 
 
-def test_the_record_says_which_learnings_a_search_returned(claude: Path) -> None:
-    write(claude, 0, [*search(["docs", "Known issue uv#7: x"]), result(structured_output={})])
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_the_record_says_which_learnings_a_search_returned(claude: Path, wrapped: bool) -> None:
+    write(
+        claude, 0, [*search(["docs", "Known issue uv#7: x"], wrapped=wrapped), result(structured_output={})]
+    )
     run = agents.run_agent("triage", "t", IDS, ALL_TOOLS, "1-triage", logs=claude / "logs")
     assert run.calls == [
         {

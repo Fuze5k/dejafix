@@ -1,52 +1,96 @@
 # DejaFix
 
 Support agents that never solve the same issue twice. A triage crew for open-source maintainers that shares one
-[Meko](https://mekodata.ai) datapack: every issue a maintainer resolves becomes a fix the next agent finds, so a
-repeat question gets the maintainer's own answer in seconds instead of another round of their time.
+[Meko](https://mekodata.ai) datapack: every issue a maintainer answers becomes a fix the next agent finds, so the next
+person with that problem gets the maintainer's own answer, not another round of their time.
 
 Built for ContextCon: Remember Everything (YugabyteDB x HackerEarth), theme 2 "Never Solve It Twice".
 
+## Triage an issue
+
+```sh
+uv run triage https://github.com/astral-sh/uv/issues/23227
+```
+
+The command reads the issue's title and text from GitHub, searches the shared memory, says what it found and why it
+took it or left it, and drafts the reply. Then you decide: approve, say what is right instead, or skip. An approved or
+corrected answer becomes a learning that every agent of the datapack finds from then on. It never posts to GitHub.
+
+We tried it on the four repeats of the learned issues that the replay below never used. It recognised three. The
+fourth, uv#13632 ("Updating a package"), it answered from the docs (`results/v2-unseen.jsonl`). After uv#23227
+was approved, the next agent answered uv#17107 from that new learning as well.
+
+Setup, on macOS or Linux, takes a [Meko](https://github.com/yugabyte/meko) server on your machine (no account), the
+[`gh` CLI](https://cli.github.com) logged in, and [Claude Code](https://docs.claude.com/en/docs/claude-code):
+
+```sh
+curl -fsSL https://mekodata.ai/install.sh | sh -s -- --no-service --non-interactive
+scripts/meko-start.sh                         # starts Meko with usage stats off (Meko's and ONNX Runtime's)
+uv sync
+uv run python -m dejafix.load_docs --datapack dejafix-uv --learnings results/v2-warm-local.jsonl
+```
+
+The last line loads uv's docs, pinned to one commit, and the learnings our recorded replay saved. No agent runs for
+it. The crew knows astral-sh/uv only.
+
 ## Results
 
-The same 35 uv tickets (20 repeats, 11 first reports, 4 unrelated), Claude Haiku 5.5 for every agent:
+**A correction first.** The first version of this project let maintainer replies into memory that were written after
+the repeat they helped to answer: in 10 of the 21 repeats, and in all of uv#6794's, the example we showed first. The
+replay now runs in the order things happened, and we ran the warm crew and the grading again. All numbers here are the new ones; the
+old records are in git history (`3bddb35`).
 
-| | Right (repeats named exactly) | Tokens per ticket | Cost, 35 tickets | Time per ticket | Replies matching the maintainers |
-|---|---|---|---|---|---|
-| Cold crew (no shared memory), local Meko | 15/35 (0/20) | 47.2k | $0.30 | 26 s | 3/35 (repeats 0/20) |
-| **Warm crew (Meko memory), local Meko** | **34/35 (19/20)** | **39.2k** | **$0.26** | 24 s | **23/35 (repeats 20/20)** |
-| Warm crew, final run on Meko Cloud | 33/35 (18/20) | 51.1k | $0.29 | 29 s | 21/35 (repeats 19/20) |
-| Stuffed prompt (all docs and history, one call) | 35/35 (19/20) | 251.5k | $1.03 | 8 s | 19/35 (repeats 18/20) |
+The same {{N}} uv tickets, Claude Haiku 5.5 for every agent. Of the {{NR}} repeats among them, 3 were opened before any
+maintainer had answered the original issue. No memory could hold that answer, so "right" leaves them out:
 
-- Like for like on the local Meko, the warm crew spends 35% fewer tokens than the cold one on repeats (47.2k to
-  30.6k) with half the Meko calls, and its reply matched what the maintainers said on all 20.
-- The final run on Meko Cloud has every later fix and Cloud's traces (below). Its replies matched the maintainers
-  on 21 tickets against the cold crew's 3. Its tokens are not like for like with the cold run: Cloud's searches
-  return different chunks (0.6 to 2.3 times the local text in a spot check). It missed two repeats: uv#10281,
-  because a passing Cloud error ("connection reset") lost the learning of uv#4422 (the client now retries what
-  Cloud marks retryable), and uv#12581, whose triage searches did not reach the learning. The maintainers'
-  duplicate links then filed both as new reports of their issues (the correction loop below).
-- Stuffing everything into one prompt is as accurate on a history this small, and faster, but it costs 6.4 times
-  the tokens of the local warm crew and grows by about 330 tokens with every earlier ticket: on uv's real backlog it
-  passes a 1M-token context window at about 2,400 earlier tickets. The crew's prompt stays flat.
-- "Right": a repeat named an issue of the right duplicate cluster, a first report or an unrelated issue was not
-  called a known one. The replies were graded blind (shuffled per ticket) by the same model against the
-  maintainers' replies; the local warm run was graded in an earlier pass, which gave the cold crew 4 and the
-  stuffed prompt 22 (3 and 19 in the final pass). Costs are API prices, prompt caching included. uv#4422 is left
-  out of every system: the Cloud run has no record of it.
+{{TABLE}}
 
-The dashboard shows every ticket with each agent's Meko calls, reasoning, plan and reply, and which learning a
-repeat reused: <https://fuze5k.github.io/dejafix/> (the same page is `docs/index.html`). The 22 learnings the final
-run saved can be queried in Meko Cloud: <https://cloud.mekodata.ai/share/o3dxj4ex9JQNVn-Kp1Dj7w> (a free Meko Cloud account opens it).
+- **Every repeat that had an answer was recognised** on the local Meko: 18 of 18 in the whole stream of 41 tickets,
+  each with the exact issue the maintainers linked. The crew without memory recognised none.
+- **The 3 early repeats.** uv#11027 and uv#16413 found nothing, as they would have on that day. uv#11300 was
+  recognised, because nine days earlier the maintainers had answered uv#11027 with "tracked in uv#6794".
+- **A repeat costs 30% fewer tokens** than for the crew without memory (47.9k to 33.7k) and half the Meko calls. Over all
+  36 tickets the saving is 3%: first reports cost the same, and keeping the learnings up to date
+  costs 20 extra reviewer runs.
+- **Replies.** On repeats of an answered issue the warm crew's reply matched what the maintainers said on 13 of 17; the
+  crew without memory matched none. With the 3 early repeats that is 14 of 20, where the first version claimed 20 of
+  20: its memory already held the later replies the judge compares with.
+{{CLOUD}}
+- **Everything in one prompt** is as accurate on a history this small, and faster, at 5.5 times the tokens. That row is
+  the first version's run, which held later replies too and was not run again (9M tokens). Its prompt grows by about 330
+  tokens with every earlier ticket and passes a 1M-token window at about 2,400; the crew's stays flat.
+
+"Right": a repeat named an issue of the right duplicate cluster; a first report or an unrelated issue was not called a
+known one. Replies were graded blind (shuffled per ticket) by the same model against everything the maintainers ever
+said. Costs are API prices, prompt caching and learning updates included. `uv run python -m dejafix.numbers` counts
+every number on this page from `results/`.
+
+The dashboard shows each ticket with the agents' Meko calls, reasoning, plan and reply, and for every reused fix whose
+answer it was and when it was given: <https://fuze5k.github.io/dejafix/> (the same page is `docs/index.html`).
+
+## How the replay keeps time
+
+GitHub returns an issue as it is today. The replay (`dejafix/tickets.py`, `dejafix/replay.py`) puts it back:
+
+- It runs on dated events: an issue was opened, its maintainers answered. An answer reaches memory when it was
+  written, and a second answer updates the learning.
+- An issue is shown under the title and text it had at that moment, taken from GitHub's edit history. Maintainers rename
+  issues, and 9 of the 41 had a different title when they were opened.
+- A duplicate link counts from the moment a maintainer made it.
+- The crew never sees the ground truth. Scoring happens outside it.
+
+`uv run pytest` checks this on a small made-up history, and audits the published records: every learning a ticket was
+answered from is older than the ticket. On the first version's code the leak test fails with 22 later texts in the
+agents' input.
 
 ## The data
 
-DejaFix is measured on the real issue history of [astral-sh/uv](https://github.com/astral-sh/uv), replayed in date
-order. GitHub gives the ground truth: issues the uv maintainers closed as duplicates, and the issue they pointed to.
-DejaFix never posts to GitHub and never contacts the uv maintainers; it only reads public issues.
+DejaFix is measured on the real issue history of [astral-sh/uv](https://github.com/astral-sh/uv). GitHub gives the
+ground truth: issues the uv maintainers closed as duplicates, and the issue they pointed to. DejaFix never posts to
+GitHub and never contacts the uv maintainers; it only reads public issues.
 
 ```sh
-uv sync
-uv run python -m dejafix.fetch_issues --repo astral-sh/uv   # needs the gh CLI, logged in; writes data/cache/
+uv run python -m dejafix.fetch_issues --repo astral-sh/uv   # writes data/cache/, title and text history included
 ```
 
 `data/stream.json` is the scored stream, committed, and everything below runs on it once `fetch_issues` has filled
@@ -59,112 +103,117 @@ recorded ones.
 What this repository holds, and what it leaves on GitHub:
 
 - `data/stream.json`: issue numbers, labels and dates.
-- `results/`: one JSON line per ticket for each system (`cold.jsonl`; `warm.jsonl`, the final run on Meko Cloud;
-  `warm-local.jsonl`, the warm run on the local Meko; `baseline.jsonl`), with the agents' answers (verdict,
-  evidence, reasoning, plan, reply), their Meko calls and token counts; `judge.jsonl` and `judge-local.jsonl` with
-  the blind grades; `warm.selflearning.json`, Meko Cloud's read of the final datapack; `amp-queries.json`, the
-  Postgres queries below and their answers; `shortfall-check-20907.json`, the before/after of the learning loop;
-  `demo-two-tickets.jsonl`, the two-ticket run in the demo video (uv#6794, then uv#11027). The agents'
-  text may quote a line of an issue or of the uv docs (the longest verbatim issue quote is 225 characters).
+- `results/`, one JSON line per ticket, with the agents' answers (verdict, evidence, reasoning, plan, reply), their Meko
+  calls, the learnings each search returned, and token counts:
+  - `v2-warm-local.jsonl` and `v2-warm-cloud.jsonl`: the crew with memory, in date order, on the local Meko and on Meko
+    Cloud; `v2-judge-local.jsonl` and `v2-judge-cloud.jsonl`: the blind grades of each run;
+  - `v2-unseen.jsonl`: the triage command on four issues outside the stream;
+  - `v2-warm-cloud.selflearning.json`: Meko Cloud's read of that datapack; `v2-amp-queries.json`: the Postgres
+    queries below and their answers;
+  - `cold.jsonl` and `baseline.jsonl`: the crew without memory and the stuffed prompt, from the first version. The cold
+    crew reads no earlier replies, so dates do not touch its answers.
+- The agents' text may quote a line of an issue or of the uv docs (the longest verbatim issue quote is {{QUOTE}}
+  characters).
 - Not here: issue bodies, comments and maintainer replies (`fetch_issues` reads them into `data/cache/` with your
   own `gh` login), the uv docs (`load_docs` fetches them at one pinned commit), and the raw agent logs (`runs/`),
   which contain both. Every ticket links to its issue on GitHub. uv's issues belong to their authors; uv's docs
   are under MIT or Apache-2.0 ([astral-sh/uv](https://github.com/astral-sh/uv)).
 
-## Running the crew
-
-DejaFix runs on a local [Meko](https://github.com/yugabyte/meko) server (no account needed) and headless
-[Claude Code](https://docs.claude.com/en/docs/claude-code) agents.
+## Running the replay
 
 ```sh
-curl -fsSL https://mekodata.ai/install.sh | sh -s -- --no-service --non-interactive
-scripts/meko-start.sh                         # starts Meko with usage stats off (Meko's and ONNX Runtime's)
-uv run python -m dejafix.load_docs --datapack dejafix-uv-warm   # uv's docs, pinned to one commit
-uv run python -m dejafix.replay --datapack dejafix-uv-warm --tickets 6794:full,11027:full --max-runs 6
+uv run python -m dejafix.load_docs --datapack dejafix-uv-replay
+uv run python -m dejafix.replay --datapack dejafix-uv-replay --tickets all --max-runs 170    # about 2M Haiku tokens
+uv run python -m dejafix.replay --datapack dejafix-uv-replay --tickets 6794:full,11679:full --max-runs 7   # or two
 ```
 
-`--memory off` runs the same crew without shared memory (no learning is looked up or saved: the cold run);
-`--max-tokens` stops a batch once it has spent that many. `dejafix.baseline` runs the same tickets without
-Meko, one call each with all the docs and every earlier ticket's maintainer reply in the prompt.
+Tickets are replayed in date order whatever order you name them in. A run that stops goes on with `--resume <its
+folder in runs/>`. `--memory off` runs the same crew without shared memory; `--max-tokens` stops a batch once it has
+spent that many. `dejafix.baseline` runs the same tickets without Meko, one call each with all the docs and every
+earlier ticket's maintainer replies in the prompt.
 
-Grading and the dashboard:
+Compared runs should use the same Claude Code release, since each adds its own tokens around a prompt. Ours used
+2.1.326 (`DEJAFIX_CLAUDE` names another binary) and a local Meko that is not linked to Meko Cloud.
 
 ```sh
-uv run python -m dejafix.judge --cold results/cold.jsonl --warm results/warm.jsonl \
+uv run python -m dejafix.judge --cold results/cold.jsonl --warm results/v2-warm-local.jsonl \
     --baseline results/baseline.jsonl --max-tokens 285000   # one blind call per ticket grades the three replies
-uv run python -m dejafix.dashboard --cold results/cold.jsonl --warm results/warm.jsonl \
-    --baseline results/baseline.jsonl --judge results/judge.jsonl  # writes docs/index.html, data inside
-# --meko and --note say on the page where each run's Meko ran (the published page: cold local, warm on Meko Cloud)
+uv run python -m dejafix.dashboard --cold results/cold.jsonl --warm results/v2-warm-local.jsonl \
+    --baseline results/baseline.jsonl --judge results/v2-judge-local.jsonl   # writes docs/index.html, data inside
 ```
 
 Each ticket goes through three agents, each its own `agent_id` on one datapack:
 
-- **triage** searches Meko (`context_search`: knowledge base, learnings, the crew's past conversations) and says
+- **triage** searches the knowledge base, where uv's docs and the crew's learnings are (`context_search`), and says
   whether the issue is a known one, answered by the docs, or new;
 - **solver** drafts the reply: it reuses a known fix, or researches the docs;
 - **reviewer** checks the draft against the evidence. When the issue was not a known one, the uv maintainers' real
   reply on it is the human decision: the reviewer writes the learning from it, and only then the pipeline saves it
   (`memory_add`) and promotes it into the datapack's collective memory (`memory_promote`).
 
-**Learning from the maintainer's correction.** When the crew misses a repeat and the maintainer then closes
-the issue as a duplicate of one the crew already had a learning for (a shortfall), the new learning is filed under
-that issue as another report of it, so the next report worded like this one finds it. The triage's own searches
-are run again before and after, and the record keeps where the learning ranked: the before/after of the loop.
+Meko does not let an agent change a promoted memory, so an update is a further learning under the same issue, marked
+with its date, and the crew reads the newest. Nothing the crew once knew is overwritten.
+
+**Learning from the maintainer's correction.** When the crew misses a repeat and the maintainer then closes the issue
+as a duplicate of one the crew already had a learning for, the new learning is filed under that issue as another
+report of it, so the next report worded like this one finds it. The triage's own searches are run again before and
+after, and the record keeps where the learning ranked.{{SHORTFALL}}
 
 Agents only read Meko; every write (conversations with each turn's reasoning and plan, learnings, the run report
 as an artifact) is the pipeline's. Each agent is a `claude -p` run in an empty folder, with no built-in tools and only
 its role's Meko tools, so its token count is the agent's own work. A run writes its records and the raw agent
-logs to `runs/` (not committed); `results/` holds the records of the runs above.
-
-The docs are today's (one pinned commit), not the docs as they were when each issue was opened: both cold and warm
-runs get the same docs, so the comparison stays fair, but a docs answer can be newer than the issue.
+logs to `runs/` (not committed).
 
 ## On Meko Cloud
 
-The final warm run ran on Meko Cloud (Free plan) through the local Meko linked to it (Settings › Meko Cloud in
-Meko's web UI): the same crew and tools, plus what only Meko Cloud has.
+The same replay also ran on Meko Cloud (Free plan) through a local Meko linked to it (Settings › Meko Cloud in Meko's web
+UI), with what only Meko Cloud has:
 
 - **Traces with their cost.** Each agent turn's tokens go onto its conversation's trace (`track_token_usage`),
   next to that turn's reasoning and plan, so Meko's Observe view shows every ticket's decision trace with its
   spend.
-- **Self-learning.** When the crew misses a repeat and the maintainer's duplicate link files the learning (above),
-  Meko Cloud replays the triage's logged searches against it (`selflearning_verify`); after the run
-  `selflearning_status` gives the datapack's search quality and open to-dos.
+- **Self-learning.** After a correction (above), Meko Cloud replays the triage's logged searches against the new
+  learning (`selflearning_verify`); after the run `selflearning_status` gives the datapack's search quality and open
+  to-dos.
 - **Postgres inside the datapack.** `dejafix.amp` builds a Postgres cluster in the datapack (AMP) and loads the
-  tickets, GitHub's duplicate links, every system's outcomes and agent runs, the learnings and the judge's grades,
-  then runs the queries behind the numbers above (`results/amp-queries.json`), all four runs side by side.
+  tickets, GitHub's duplicate links, every system's outcomes and agent runs, the learnings with their dates and the
+  judge's grades, then runs the queries behind the numbers above (`results/v2-amp-queries.json`). One of them asks the
+  database for any learning newer than the ticket it helped to answer.{{AMP}}
 - **A Cloud gap and its workaround.** On Meko Cloud a promoted memory reaches the knowledge base without a usable
   vector (its distance to any query, even its own text, is about 0.99), so `context_search` never returns it. The
   pipeline also files every approved learning as a plain-text knowledge-base document, which is embedded like the
-  docs. Replaying the recorded triage searches, Cloud then found the expected learning for 14 of 15 repeats, the
-  same as the local Meko (0 of 21 before). Reported to the Meko team as
-  [yugabyte/meko#548](https://github.com/yugabyte/meko/issues/548).
+  docs. Reported to the Meko team as [yugabyte/meko#548](https://github.com/yugabyte/meko/issues/548).
 
 ```sh
-uv run python -m dejafix.load_docs --datapack dejafix-uv-final   # while linked, a new datapack is made in Meko Cloud
-uv run python -m dejafix.replay --datapack dejafix-uv-final --memory on --tickets 6794:full,11027:full --max-runs 6
-uv run python -m dejafix.amp --datapack dejafix-uv-final --replay cold=results/cold.jsonl \
-    --replay warm=results/warm.jsonl --replay warm_local=results/warm-local.jsonl \
-    --replay stuffed=results/baseline.jsonl --judge results/judge.jsonl
-```
-
-**A pack to query.** `dejafix.learnings_pack` copies the final run's 22 approved learnings into a datapack of
-their own, `dejafix-uv-learnings`: one plain-text document per learning, with a link to its issue, and one saying
-what the pack is. The crew's conversations, which quote the issues, stay out; the pack holds no conversations and
-no memories. It is shared read-only at <https://cloud.mekodata.ai/share/o3dxj4ex9JQNVn-Kp1Dj7w>: sign in to a free Meko Cloud account to open it, then query it
-from Meko's web UI or any MCP client.
-
-```sh
-uv run python -m dejafix.learnings_pack --datapack dejafix-uv-learnings --replay results/warm.jsonl
+uv run python -m dejafix.load_docs --datapack dejafix-uv-v2-cloud   # while linked, a new datapack is made in Meko Cloud
+uv run python -m dejafix.replay --datapack dejafix-uv-v2-cloud --tickets all --max-runs 170
+uv run python -m dejafix.amp --datapack dejafix-uv-v2-cloud --replay cold=results/cold.jsonl \
+    --replay warm=results/v2-warm-cloud.jsonl --replay warm_local=results/v2-warm-local.jsonl \
+    --replay stuffed=results/baseline.jsonl --judge results/v2-judge-cloud.jsonl
 ```
 
 The writer endpoint of the Postgres cluster accepts only the address it was built from, and its password lives
 in that one process: a later run rebuilds the cluster.
 
+**A pack to query.** `dejafix.learnings_pack` copies a run's approved learnings into a datapack of their own, one
+plain-text document per learning, with a link to its issue. The crew's conversations, which quote the issues, stay out.
+`dejafix-uv-learnings` is shared read-only at <https://cloud.mekodata.ai/share/o3dxj4ex9JQNVn-Kp1Dj7w>: sign in to a
+free Meko Cloud account to open it, then query it from Meko's web UI or any MCP client. It holds the 22 learnings of
+the first version's Cloud run, written from all of the maintainers' replies, whatever their date: a good source on
+uv's known issues, not a record of the replay above.
+
 ## Limits
 
-The reviewer's verdict on a draft is recorded but does not yet block or rewrite it. In the local warm run it
-approved 6 of the 20 drafts for recognised issues.
+- One repository and 41 tickets. On a history this small, one prompt with everything in it works as well.
+- The judge is the same model as the crew. The order is blind and shuffled; the duplicate links are GitHub's own.
+- The docs are today's (one pinned commit), not the docs as they were when each issue was opened. Every system gets the
+  same docs, but a docs answer can be newer than the issue. The model may also have read uv's issues in training.
+- The replay reads the first 30 comments of an issue; later ones never reach memory.
+- The reviewer's verdict on a draft is recorded and shown but does not block or rewrite it. In the local run it
+  approved {{APPROVED}} of the {{KNOWN}} drafts for recognised issues.
+- The local run stopped once on a fault in our own code (Meko's list tool returns the newest 20 memories, so an older
+  learning looked missing). We fixed it and went on from the saved state, with the same learnings in a new datapack.
+- The crew triages and answers. It does not write patches.
 
 ## Licence
 

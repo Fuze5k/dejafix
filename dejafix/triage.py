@@ -33,8 +33,14 @@ from dejafix.tickets import REPO, ticket_text
 
 ISSUE_URL = re.compile(r"^https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)/?(?:[?#].*)?$")
 WIDTH = 100
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
 CHOICES = {"y": "approve", "r": "redraft", "n": "correct", "s": "skip"}
 MAX_REDRAFTS = 2
+# For the solver and the reviewer when the issue is a known one. Without it they left duplicates open "for a
+# maintainer to decide", in a reply a maintainer had to approve.
+CLOSES = """When this reply is posted, this issue is closed as a duplicate of uv#{0}. So the reply must not say that \
+this issue stays open, or that a maintainer still has to decide, check or confirm something: uv#{0} is the place for \
+that. When a status is old, give its date instead."""
 
 
 def parse_url(url: str) -> int:
@@ -75,7 +81,8 @@ def show_search(triage: dict[str, Any]) -> None:
             continue
         docs = found["chunks"] - len(learnings)
         for hit in learnings:
-            print(f"    #{hit['place']}  learning of uv#{hit['issue']}, distance {hit['distance']}")
+            source = f" from uv#{hit['reported_as']}" if hit["reported_as"] != hit["issue"] else ""
+            print(f"    #{hit['place']}  learning of uv#{hit['issue']}{source}, distance {hit['distance']}")
         print(f"    {'and ' if learnings else ''}{docs} passages of the uv docs")
 
 
@@ -184,30 +191,59 @@ def main() -> None:
         default=os.environ.get("DEJAFIX_RECORD"),
         help="add this run, without the issue's text, to a file",
     )
+    parser.add_argument(
+        "--resume",
+        type=Path,
+        metavar="FOLDER",
+        help="go on from a triage that stopped (its folder in runs/): its finished agent runs are not repeated",
+    )
     args = parser.parse_args()
 
     number = parse_url(args.url)
+    if args.resume and not (args.resume.name.startswith(f"triage-{number}-") and args.resume.is_dir()):
+        raise SystemExit(f"not the folder of a triage of uv#{number}: {args.resume}")
     try:
         issue = fetch(number)
         datapack = loaded_datapack(args.datapack)
         with Meko() as meko:
-            record = run(meko, issue, datapack, args.preset, args.correct)
+            record = run(meko, issue, datapack, args.preset, args.correct, args.resume)
         if args.record:
             with args.record.open("a") as f:
                 f.write(json.dumps(public_record(issue, record)) + "\n")
     except (GitHubError, MekoError, KeyError) as exc:
         raise SystemExit(f"triage: {exc.args[0] if exc.args else exc}") from exc
+    except RuntimeError as exc:
+        kept = args.resume or max(RUNS.glob(f"triage-{number}-*"), default=None)
+        again = f"\nWhat was done is kept: go on with --resume {RUNS.name}/{kept.name}" if kept else ""
+        raise SystemExit(f"triage: {exc}{again}") from exc
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).strftime(STAMP)
 
 
 def run(
-    meko: Meko, issue: dict[str, Any], datapack: dict[str, str], preset: str | None, correction: str | None
+    meko: Meko,
+    issue: dict[str, Any],
+    datapack: dict[str, str],
+    preset: str | None,
+    correction: str | None,
+    resume: Path | None = None,
 ) -> dict[str, Any]:
-    number, now = issue["number"], datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    state = State(RUNS / f"triage-{number}-{now.replace(':', '')}")
+    number, now = issue["number"], utc_now()
+    folder = RUNS / f"triage-{number}-{now.replace(':', '')}"
+    if resume:
+        # The agents see the issue as it stood when that triage began.
+        began = datetime.strptime(resume.name.removeprefix(f"triage-{number}-"), STAMP.replace(":", ""))
+        folder, now, resumed = resume.resolve(), began.strftime(STAMP), now
+    state = State(folder)
     cloud = datapack.get("where") == "cloud"
     crew = Crew(meko, datapack["datapack_id"], 4 + 2 * MAX_REDRAFTS, memory=True, cloud=cloud, state=state)
     print(f"uv#{number}: {issue['title']}")
     print(f"  opened {issue['createdAt'][:10]}, {issue['url']}")
+    if resume:
+        done = ", ".join(label.removeprefix(f"{number}-") for label in state.runs)
+        print(f"  going on from the triage of {now[:16].replace('T', ' ')} UTC, done there: {done}")
     answered = sum(c["authorAssociation"] in MAINTAINER for c in issue["comments"]["nodes"])
     if answered:
         print(f"  (maintainers have replied {answered} times on GitHub; the crew is not shown that)")
@@ -222,8 +258,9 @@ def run(
     if note:
         print()
         say(f"Note: {note}")
+    guide = "\n\n".join(filter(None, [note, CLOSES.format(known) if known else ""]))
     print(f"\nsolver agent drafts a reply {'from it' if used else 'from the uv docs'} ...", flush=True)
-    crew.draft(issue, now, record, used, note)
+    crew.draft(issue, now, record, used, guide)
     points = show_draft(record, 0)
 
     redrafts = 0
@@ -234,9 +271,11 @@ def run(
             break
         redrafts += 1
         print("\nsolver agent writes it again with the reviewer's points ...", flush=True)
-        crew.redraft(issue, now, record, used, note)
+        crew.redraft(issue, now, record, used, guide)
         points = show_draft(record, redrafts)
     record |= {"decision": action, "maintainer_words": words}
+    if resume:
+        record["resumed_at"] = resumed
     if action == "skip":
         print("\nSkipped: nothing was learned.")
     else:
@@ -292,6 +331,7 @@ def public_record(issue: dict[str, Any], record: dict[str, Any]) -> dict[str, An
         "title": issue["title"],
         "opened": issue["createdAt"][:10],
         "recorded_at": record["opened_at"],
+        **{k: record[k] for k in ("resumed_at",) if k in record},
         "verdict": record["triage"]["verdict"],
         "known_issue": known,
         "reasoning": triage["answer"].get("reasoning"),

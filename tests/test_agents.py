@@ -72,7 +72,15 @@ def test_an_agent_gets_only_its_own_tools(claude: Path) -> None:
 @pytest.mark.parametrize("wrapped", [True, False])
 def test_the_record_says_which_learnings_a_search_returned(claude: Path, wrapped: bool) -> None:
     write(
-        claude, 0, [*search(["docs", "Known issue uv#7: x"], wrapped=wrapped), result(structured_output={})]
+        claude,
+        0,
+        [
+            *search(
+                ["docs", "Known issue uv#7: x", "Known issue uv#7: (also reported as uv#9) y"],
+                wrapped=wrapped,
+            ),
+            result(structured_output={}),
+        ],
     )
     run = agents.run_agent("triage", "t", IDS, ALL_TOOLS, "1-triage", logs=claude / "logs")
     assert run.calls == [
@@ -80,7 +88,13 @@ def test_the_record_says_which_learnings_a_search_returned(claude: Path, wrapped
             "tool": "context_search",
             "query": "q",
             "force_source": "knowledge_base",
-            "found": {"chunks": 2, "learnings": [{"issue": 7, "place": 2, "distance": 0.4}]},
+            "found": {
+                "chunks": 3,
+                "learnings": [
+                    {"issue": 7, "reported_as": 7, "place": 2, "distance": 0.4},
+                    {"issue": 7, "reported_as": 9, "place": 3, "distance": 0.4},
+                ],
+            },
         }
     ]
 

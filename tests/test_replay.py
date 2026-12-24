@@ -123,3 +123,9 @@ def test_a_stopped_replay_goes_on_where_it_stopped(world: World) -> None:
     runs = [(number, role) for number, role, _ in world.agents.seen if role != "reviewer"]
     assert len(runs) == len(set(runs))
     assert len(world.meko.memories) == 4  # one per answer: #1 twice, #2, #3
+
+
+def test_the_replays_agents_get_nothing_the_triage_command_adds(world: World) -> None:
+    """The published runs were made without the command's sentence on closing a duplicate."""
+    world.replay()
+    assert not any("is closed as a duplicate of" in text for _, _, text in world.agents.seen)

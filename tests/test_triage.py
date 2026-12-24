@@ -106,9 +106,9 @@ def test_what_the_maintainers_did_is_told_after_the_decision(
         triage, "decide", lambda *_: (shown_before.append(_out(capsys)), ("skip", ""))[1]
     )
     desk.triage()
-    assert "closed as a duplicate" not in shown_before[0]
+    assert "What the maintainers did" not in shown_before[0] and "2026-12-02" not in shown_before[0]
     assert "closed as a duplicate of uv#1 on 2026-12-02. The crew named the same issue." in _out(capsys)
-    assert not any("duplicate" in text.lower() for _, _, text in desk.agents.seen)
+    assert not any("Duplicate of #1" in text or "2026-12-02" in text for _, _, text in desk.agents.seen)
 
 
 def _out(capsys: pytest.CaptureFixture[str]) -> str:
@@ -124,6 +124,42 @@ def test_a_redraft_gets_the_reviewers_points_and_is_what_you_approve(desk: Desk)
     assert "nobody asked for a thumbs-up" not in solvers[0]
     assert "nobody asked for a thumbs-up" in solvers[1]
     assert "Write the reply again" in learning  # the fake reply repeats its task: it is the second draft
+
+
+def test_the_crew_is_told_that_a_known_issue_is_closed_as_a_duplicate(desk: Desk) -> None:
+    rule = "this issue is closed as a duplicate of uv#1. So the reply must not say that this issue stays open"
+    desk.triage("--skip")
+    assert not any(rule in text for _, _, text in desk.agents.seen)
+    desk.learn(1, 1, "spaces: quote the path")
+    desk.incoming = issue(51, "2026-12-03", "spaces", [])
+    desk.agents.points = [["too long"]]
+    desk.agents.seen.clear()
+    desk.triage(answers=("r", "s"))
+    told = [role for _, role, text in desk.agents.seen if rule in text]
+    assert told == ["solver", "reviewer", "solver", "reviewer"]
+
+
+def test_a_triage_that_stopped_goes_on_without_paying_twice(desk: Desk, tmp_path: Path) -> None:
+    desk.learn(1, 1, "spaces: quote the path")
+    desk.agents.fail = ["50-reviewer"]
+    with pytest.raises(SystemExit, match="go on with --resume runs/triage-50-"):
+        desk.triage(answers=("y",))
+    (folder,) = (tmp_path / "runs").iterdir()
+    desk.agents.seen.clear()
+    out = tmp_path / "out.jsonl"
+    (learning,) = desk.triage("--resume", str(folder), "--record", str(out), answers=("y",))
+    # The check that had failed, and the learning.
+    assert [role for _, role, _ in desk.agents.seen] == ["reviewer", "reviewer"]
+    assert learning.startswith("Known issue uv#1: (also reported as uv#50) ")
+    record = json.loads(out.read_text())
+    assert record["recorded_at"].replace(":", "") == folder.name.removeprefix("triage-50-")
+    assert record["resumed_at"] >= record["recorded_at"]
+
+
+def test_only_the_same_issues_triage_can_be_resumed(desk: Desk, tmp_path: Path) -> None:
+    (tmp_path / "triage-51-2026-12-24T000000Z").mkdir()
+    with pytest.raises(SystemExit, match="not the folder of a triage of uv#50"):
+        desk.triage("--resume", str(tmp_path / "triage-51-2026-12-24T000000Z"))
 
 
 def test_a_redraft_is_offered_only_when_the_reviewer_has_points(desk: Desk) -> None:

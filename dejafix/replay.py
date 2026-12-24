@@ -147,7 +147,8 @@ class Crew:
             # Meko Cloud takes the plan as a list of sentences; the local Meko takes a string.
             plan=([plan] if plan else None) if self.cloud else plan,
             metadata=self.collective.metadata(metadata),
-            seed=label,
+            # The session is part of it: the same issue triaged again another day is a turn of its own.
+            seed=f"{self.state.folder.name}/{label}",
         )
         if self.cloud:
             # Meko Cloud keeps a trace per conversation: the agent's model spend goes on it, per turn.
@@ -189,7 +190,7 @@ class Crew:
         self, issue: dict[str, Any], at: str, record: dict[str, Any], used: list[Learning], note: str = ""
     ) -> None:
         """The reply: from the learning, or from the docs; one that reuses a learning is reviewed against it.
-        `note` says what has happened to the known issue since (the triage command's; the replay gives none)."""
+        `note` is what the triage command adds for the solver and the reviewer (the replay adds nothing)."""
         number = issue["number"]
         text = ticket_text(as_of(issue, at))
         learning = "\n\n".join([*(item.text for item in used), *([note] if note else [])])

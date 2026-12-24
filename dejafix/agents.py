@@ -188,12 +188,13 @@ def _mcp_config(path: Path) -> Path:
     return path
 
 
-KNOWN_ISSUE = re.compile(r"^Known issue uv#(\d+):")
+KNOWN_ISSUE = re.compile(r"^Known issue uv#(\d+):(?: \(also reported as uv#(\d+))?")
 
 
 def learnings_found(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """What each search returned, by tool call id: how many chunks, and the crew's learnings among them with
-    their place and distance. The chunks' text stays in the raw log."""
+    their place and distance, and the issue whose maintainers' answer each was written from (`reported_as`). The
+    chunks' text stays in the raw log."""
     found: dict[str, dict[str, Any]] = {}
     for event in events:
         if event.get("type") != "user":
@@ -221,6 +222,7 @@ def learnings_found(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "learnings": [
                     {
                         "issue": int(m.group(1)),
+                        "reported_as": int(m.group(2) or m.group(1)),
                         "place": place,
                         "distance": round(chunk.get("distance") or 0, 3),
                     }

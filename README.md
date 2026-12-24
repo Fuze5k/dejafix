@@ -10,7 +10,7 @@ the issues of [astral-sh/uv](https://github.com/astral-sh/uv), the Python packag
 
 ## Setup
 
-macOS or Linux. You need [`uv`](https://docs.astral.sh/uv/getting-started/installation/), the
+Run on macOS; Linux should work the same way but was not tried. You need [`uv`](https://docs.astral.sh/uv/getting-started/installation/), the
 [`gh` CLI](https://cli.github.com) logged in, and [Claude Code](https://docs.claude.com/en/docs/claude-code) signed in.
 [Meko](https://github.com/yugabyte/meko) runs on your machine and needs no account:
 
@@ -90,7 +90,7 @@ reports, and 17 repeats of an issue the maintainers had already answered:
 | The same repeats without memory | 47.9k | 26 s | 4.1 | 10.1 |
 
 The first time includes writing the maintainers' answer down as a learning, and updating it when they answered again;
-without the updates it is 54.0k tokens and 30 s. Against the crew without memory a repeat costs 30% fewer tokens and half
+without the updates it is 54.0k tokens and 30 s. Against the crew without memory (the first version's run, see below) a repeat costs 30% fewer tokens and half
 the Meko calls, in the same time. Both crews run three agents. Without memory the reviewer also reads the maintainers'
 answer and writes a learning, on every ticket, and the learning is thrown away: 5.6k of the 47.9k tokens and 9 of the 26 s.
 

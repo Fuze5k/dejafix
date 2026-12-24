@@ -107,8 +107,9 @@ def show_draft(record: dict[str, Any], redrafts: int) -> list[str]:
     if record["runs"][-1]["role"] != "reviewer":
         return []
     points = record["runs"][-1]["answer"].get("problems") or []
+    notes = f", {len(points)} note{'s' * (len(points) > 1)}" if points else ""
     print(
-        f"\n  reviewer agent: {'no objection' if record['approved'] else 'objects'} (it advises, you decide)"
+        f"\n  reviewer agent: {'no objection' if record['approved'] else 'objects'}{notes} (it advises, you decide)"
     )
     for point in points:
         say(f"- {point}", 4)

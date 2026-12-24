@@ -441,7 +441,8 @@ document.getElementById("versus-note").textContent =
   `A repeat saves tokens and searches against the crew without memory, but no time. Over all ${common.length} tickets the crew with memory ` +
   `is slower: ${Math.round(same.warm.seconds)} s a ticket against ${Math.round(same.cold.seconds)} s. Most of that, ` +
   `${avg(common, (t) => t.systems.warm.seconds - t.systems.warm.own.seconds).toFixed(1)} s, are later runs that write a learning again when the maintainers ` +
-  `answer again. Both crews run three agents: without memory the reviewer writes a learning on every ticket too, and it is thrown away.`;
+  `answer again. Both crews run three agents: without memory the reviewer writes a learning on every ticket too, and it is thrown away. ` +
+  `The crew without memory is the first version's run.`;
 const CLOUD = DATA.cloud;
 const change = (now, before) => `${now < before ? "−" : "+"}${Math.round(Math.abs(now / before - 1) * 100)}%`;
 const tiles = document.getElementById("tiles");

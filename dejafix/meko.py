@@ -137,6 +137,24 @@ class Meko:
             raise MekoError(f"{tool}: {text[:500]}")
         return reply
 
+    def promoted_memories(self, datapack_id: str) -> list[dict[str, Any]]:
+        """Every promoted memory of a datapack this Meko holds itself, from its REST API. The `memory_get_all`
+        tool of the local Meko lists the newest 20 only, whatever page is asked (checked 2026-12-24)."""
+        url = self.url.removesuffix("/mcp") + "/api/v1/promoted-memories"
+        memories: list[dict[str, Any]] = []
+        page = pages = 1
+        while page <= pages:
+            self.calls += 1
+            response = self._http.get(
+                url, params={"datapack_id": datapack_id, "page": page, "page_size": 100}
+            )
+            if response.status_code != 200:
+                raise MekoError(f"promoted-memories: HTTP {response.status_code}: {response.text[:300]}")
+            data = response.json()["data"]
+            memories += data["promoted_memories"]
+            page, pages = page + 1, data["total_pages"]
+        return memories
+
     def close(self) -> None:
         self._http.close()
 

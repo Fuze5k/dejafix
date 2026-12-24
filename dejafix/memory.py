@@ -62,22 +62,11 @@ class CollectiveMemory:
 
     def learnings_of(self, issue: int, ids: dict[str, str]) -> list[Learning]:
         """The learnings filed under `issue`: the newest written from each report of it, oldest report first."""
-        by_id: dict[str, dict[str, Any]] = {}
-        page, pages = 1, 1
-        # Meko Cloud pages the list (page_size up to 100). The local Meko, while linked to Meko Cloud, answers
-        # page 1 of 20 whatever page is asked (checked 2026-11-23): a page with nothing new ends the loop.
-        while page <= pages:
-            reply = self.meko.call("memory_get_all", **ids, promoted=True, page=page, page_size=100)
-            new = {m["id"]: m for m in reply["promoted_memories"] if m["id"] not in by_id}
-            if not new:
-                break
-            by_id |= new
-            page, pages = page + 1, reply.get("total_pages", 1)
         prefix = LEARNING_PREFIX.format(issue)
         found = sorted(
             (
                 Learning(m["id"], m["data"], m.get("created_at") or "")
-                for m in by_id.values()
+                for m in self._promoted(ids)
                 if m["data"].startswith(prefix)
             ),
             key=lambda learning: learning.created_at,
@@ -87,6 +76,22 @@ class CollectiveMemory:
             # A dict keeps the place of the first version and takes the text of the last.
             newest[learning.reported_as] = learning
         return list(newest.values())
+
+    def _promoted(self, ids: dict[str, str]) -> list[dict[str, Any]]:
+        """All promoted memories. A list that comes back short is an error: a learning missing from it would
+        look like an issue nobody has answered."""
+        if not self.cloud:
+            return self.meko.promoted_memories(ids["datapack_id"])
+        memories: dict[str, dict[str, Any]] = {}
+        page = pages = 1
+        total = 0
+        while page <= pages:
+            reply = self.meko.call("memory_get_all", **ids, promoted=True, page=page, page_size=100)
+            memories |= {m["id"]: m for m in reply["promoted_memories"]}
+            page, pages, total = page + 1, reply["total_pages"], reply["total"]
+        if len(memories) < total:
+            raise RuntimeError(f"Meko listed {len(memories)} of {total} promoted memories")
+        return list(memories.values())
 
     def ranks(self, issue: int, queries: list[str], ids: dict[str, str]) -> list[int | None]:
         """Where a learning of `issue` ranks in the knowledge-base results of each query (None: absent)."""

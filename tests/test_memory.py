@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
 from conftest import FakeMeko
 
 from dejafix.memory import CollectiveMemory, Learning, learning_text, restore, saved_learnings
+
+IDS = {"datapack_id": "pack", "agent_id": "a", "conversation_id": "c"}
 
 
 def test_the_pipeline_sets_the_issue_number() -> None:
@@ -24,13 +27,13 @@ def test_readers_get_the_newest_version_of_each_report() -> None:
     meko = FakeMeko()
     memory = CollectiveMemory(meko, cloud=False)
     for args in ((1, 1, "old"), (1, 2, "other report"), (7, 7, "another issue"), (1, 1, "new", "2025-05-01")):
-        memory.save(learning_text(*args), {}, {})
-    texts = [learning.text for learning in memory.learnings_of(1, {})]
+        memory.save(learning_text(*args), {}, IDS)
+    texts = [learning.text for learning in memory.learnings_of(1, IDS)]
     assert texts == [
         "Known issue uv#1: (updated 2025-05-01) new",
         "Known issue uv#1: (also reported as uv#2) other report",
     ]
-    assert memory.learnings_of(17, {}) == []
+    assert memory.learnings_of(17, IDS) == []
 
 
 def test_every_version_is_kept_in_the_record() -> None:
@@ -77,9 +80,27 @@ def test_a_new_datapack_can_start_with_what_a_replay_learned() -> None:
     }
     records = [{"ticket": 1, **first, "updates": [update]}, {"ticket": 2, **other}, {"ticket": 3}]
     meko = FakeMeko()
-    assert restore(meko, records, {}, cloud=False) == 3
+    assert restore(meko, records, IDS, cloud=False) == 3
     assert [m["data"] for m in meko.memories.values()] == [
         "Known issue uv#1: old",
         "Known issue uv#1: (also reported as uv#2) same",
         "Known issue uv#1: (updated 2025-03-01) new",
     ]
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_an_old_learning_is_still_found_after_a_hundred_others(cloud: bool) -> None:
+    memory = CollectiveMemory(FakeMeko(), cloud=cloud)
+    for issue in range(1, 131):
+        memory.save(learning_text(issue, issue, "x"), {}, IDS)
+    assert len(memory.learnings_of(1, IDS)) == 1
+
+
+def test_a_list_that_comes_back_short_is_an_error_not_an_unknown_issue() -> None:
+    meko = FakeMeko()
+    meko.newest_only = True
+    memory = CollectiveMemory(meko, cloud=True)
+    for issue in range(1, 27):
+        memory.save(learning_text(issue, issue, "x"), {}, IDS)
+    with pytest.raises(RuntimeError, match="20 of 26"):
+        memory.learnings_of(1, IDS)

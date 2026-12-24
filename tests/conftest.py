@@ -100,6 +100,7 @@ class FakeMeko:
     def __init__(self) -> None:
         self.memories: dict[str, dict[str, Any]] = {}
         self.promoted: list[str] = []
+        self.newest_only = False
         self.log: list[tuple[str, dict[str, Any]]] = []
         self.calls = self.rate_limited = self.retried = 0
 
@@ -137,9 +138,18 @@ class FakeMeko:
         self.promoted += memory_ids
         return {"inserted_ids": memory_ids, "updated_ids": []}
 
-    def _memory_get_all(self, **_: Any) -> dict[str, Any]:
-        # As the local Meko does while linked: the same page whatever page is asked.
-        return {"promoted_memories": [self.memories[m] for m in self.promoted], "total_pages": 2}
+    def promoted_memories(self, datapack_id: str) -> list[dict[str, Any]]:
+        return [self.memories[m] for m in self.promoted]
+
+    def _memory_get_all(self, page: int = 1, page_size: int = 20, **_: Any) -> dict[str, Any]:
+        """As Meko Cloud pages it; `newest_only` as the local Meko does: 20 rows, whatever page is asked."""
+        rows = [self.memories[m] for m in reversed(self.promoted)]
+        size, start = (20, 0) if self.newest_only else (page_size, (page - 1) * page_size)
+        return {
+            "promoted_memories": rows[start : start + size],
+            "total": len(rows),
+            "total_pages": -(-len(rows) // size) or 1,
+        }
 
     def _context_search(self, query: str, **_: Any) -> dict[str, Any]:
         topics = [t for t in self.TOPICS if t in query]

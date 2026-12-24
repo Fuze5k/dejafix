@@ -36,11 +36,12 @@ WIDTH = 100
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 CHOICES = {"y": "approve", "r": "redraft", "n": "correct", "s": "skip"}
 MAX_REDRAFTS = 2
-# For the solver and the reviewer when the issue is a known one. Without it they left duplicates open "for a
-# maintainer to decide", in a reply a maintainer had to approve.
+# For the solver and the reviewer when the issue is a known one. Without it their replies left duplicates open "for a
+# maintainer to decide" and asked for use cases nobody wanted.
 CLOSES = """When this reply is posted, this issue is closed as a duplicate of uv#{0}. So the reply must not say that \
 this issue stays open, or that a maintainer still has to decide, check or confirm something: uv#{0} is the place for \
-that. When a status is old, give its date instead."""
+that. It must not ask for use cases, votes or comments either, unless the learning says that the maintainers want \
+them. When a status is old, give its date instead."""
 
 
 def parse_url(url: str) -> int:

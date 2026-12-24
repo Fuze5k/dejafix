@@ -42,7 +42,8 @@ took it or left it, drafts the reply, and lets the reviewer agent object. Then y
 
 An approved or corrected answer becomes a learning that every agent of the datapack finds from then on. After your
 decision the command also prints what the maintainers did with the issue on GitHub, if they did; the crew is never shown
-that. It never posts to GitHub. One issue takes 4 to 6 short runs of Claude Haiku 5.5, about 40k tokens.
+that. It never posts to GitHub. One issue takes 4 to 6 short runs of Claude Haiku 5.5, about 40k tokens. A triage that
+stopped halfway goes on with `--resume runs/<its folder>` and does not repeat the runs it has finished.
 
 **On issues it had never seen.** The uv maintainers closed four more issues as duplicates of an issue the crew had
 learned; the test below does not use them. We ran the command on all four, one after another in one datapack
@@ -50,7 +51,18 @@ learned; the test below does not use them. We ran the command on all four, one a
 test's own memory, it recognised three and answered the fourth, uv#13632, from the docs (`results/v2-unseen.jsonl`).
 In the recorded session the maintainer's part was typed by a script, not by a person: one draft was corrected with what
 the uv maintainers had replied, one was sent back for a redraft, three replies were approved. One run, uv#17107, took
-109k tokens, because an agent's first answer broke its format and the CLI's retries failed too, so it ran again.
+114k tokens, because an agent's first answer broke its format and the CLI's retries failed too, so it ran again.
+
+Three of the replies in that record are second versions. The first ones, which our script had approved, told the user that
+the issue stays open (uv#17107, uv#23227) or that a maintainer must still confirm its status (uv#18063); a maintainer
+closes such an issue. The command now tells the solver and the reviewer that a known issue is closed as a duplicate, and
+we resumed the three triages with that, about 40 minutes later: the searches, the verdicts and uv#18063's first draft are
+the session's own, the replies and what was learned from them are new (`resumed_at`). The first versions are in git
+history (`53eb5ec`).
+
+In these four the learning of the original issue would have been enough: triage also found what had just been learned from
+uv#13632 and uv#17107, but the earlier trial had recognised uv#18063 and uv#23227 without it. For a case where one new
+learning decides, see uv#11027 and uv#11300 [below](#results).
 
 **Is a learning still true?** The learnings from the test end where the maintainers' words of that time end. Since then
 four of the twelve original issues have been closed as completed (uv#1495, uv#4422, uv#5107, uv#10008). So
@@ -79,7 +91,8 @@ reports, and 17 repeats of an issue the maintainers had already answered:
 
 The first time includes writing the maintainers' answer down as a learning, and updating it when they answered again;
 without the updates it is 54.0k tokens and 30 s. Against the crew without memory a repeat costs 30% fewer tokens and half
-the Meko calls, in the same time.
+the Meko calls, in the same time. Both crews run three agents. Without memory the reviewer also reads the maintainers'
+answer and writes a learning, on every ticket, and the learning is thrown away: 5.6k of the 47.9k tokens and 9 of the 26 s.
 
 All 36 tickets that every system ran, Claude Haiku 5.5 for every agent. Of the 20 repeats among them, 3 were opened
 before any maintainer had answered the original issue, so "right" leaves them out:
@@ -95,15 +108,20 @@ before any maintainer had answered the original issue, so "right" leaves them ou
   each with the exact issue the maintainers linked. The crew without memory has no way to name an earlier issue: its 0
   is by design, and it stands for what the same work costs from scratch.
 - **Over all 36 tickets memory saves only 3% of the tokens on the local Meko, and the crew with memory is slower**, 33 s
-  a ticket against 26 s. An issue memory does not know costs 27% more (46.9k to 59.8k tokens): triage reads the learnings
-  its searches return, and the reviewer writes the maintainers' answer up and keeps it up to date.
+  a ticket against 26 s. 5.7 s of the difference are later runs, which write a learning again when the maintainers answer
+  again. An issue memory does not know costs 27% more (46.9k to 59.8k tokens). 7.4k of these 12.9k tokens are the same later
+  runs; the rest comes from two triage runs that had to repeat an answer that broke its format (uv#1910, uv#14308). Without
+  these two tickets it is 19%.
 - **On Meko Cloud it costs more.** A repeat takes 10% fewer tokens than without memory (43.3k), and all 36 tickets 13%
-  more (53.0k), because Cloud's searches return other and longer passages; so it is not like for like with the local
-  rows. The crew recognised 16 of the 18. For the two it missed, uv#16122 and uv#20907, triage's first search did return
+  more (53.0k). Cloud's searches return other and longer passages, so triage and solver read more than on the local Meko:
+  these rows are not like for like. The crew recognised 16 of the 18. For the two it missed, uv#16122 and uv#20907, triage's first search did return
   the right learning, in first place, and triage judged it a different problem. The maintainers' links corrected both
   (below).
-- **The 3 early repeats.** uv#11027 and uv#16413 found nothing, as they would have on that day. uv#11300 was recognised,
-  because nine days earlier a maintainer had answered uv#11027 with "tracked in uv#6794".
+- **The 3 early repeats, and one learning that decides.** uv#11027 and uv#16413 found nothing, as they would have on that
+  day. On uv#11027 a maintainer then answered "tracked in uv#6794", and the crew learned it. Nine days later another triage
+  run got uv#11300. Its searches returned one learning, that one, and it named uv#6794. The reply was graded a match. The
+  crew without memory answered the same issue from the docs and never says that it is tracked: graded a miss, and
+  "partial" in the Cloud run's pass.
 - **Replies.** On repeats of an answered issue the reply of the crew with memory matched what the maintainers said on 13 of
   17 (15 on Meko Cloud), without memory on none. With the 3 early repeats that is 14 of 20, where the first version
   claimed 20 of 20: its memory already held the later replies the judge compares with.
@@ -167,11 +185,11 @@ What this repository holds, and what it leaves on GitHub:
 
 - `data/stream.json`: issue numbers, labels and dates.
 - `results/`, one JSON line per ticket, with the agents' answers (verdict, evidence, reasoning, plan, reply), their Meko
-  calls, the learnings each search returned, and token counts:
+  calls, the learnings each search returned with the issue each was written from (`reported_as`), and token counts:
   - `v2-warm-local.jsonl` and `v2-warm-cloud.jsonl`: the crew with memory, in date order, on the local Meko and on Meko
     Cloud; `v2-judge-local.jsonl` and `v2-judge-cloud.jsonl`: the blind grades of each run;
-  - `v2-desk.jsonl`: the triage command on four issues outside the stream, two of them in the video; `v2-unseen.jsonl`:
-    an earlier trial on the same four;
+  - `v2-desk.jsonl`: the triage command on four issues outside the stream, two of them in the video, three with a reply
+    written again (`resumed_at`); `v2-unseen.jsonl`: an earlier trial on the same four;
   - `v2-refresh.jsonl`: the learnings brought up to date with GitHub;
   - `v2-warm-cloud.selflearning.json`: Meko Cloud's read of that datapack; `v2-postgres-queries.json`: the Postgres
     queries below and their answers;

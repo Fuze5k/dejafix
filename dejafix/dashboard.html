@@ -163,7 +163,12 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
 .truth { border-left: 4px solid var(--good); padding-left: var(--space-3); }
 .cmd { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 pre.cmd { background: var(--surface); border: 1px solid var(--ring); border-radius: var(--radius); padding: var(--space-3); white-space: pre-wrap; margin: 0 0 var(--space-3); }
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.steps h3 { font-size: 16px; margin: 0 0 var(--space-1); }
+.steps .big { font-size: 20px; font-weight: 600; margin: var(--space-2) 0; }
+.steps p { margin: 0 0 var(--space-2); font-size: 15px; }
 @media (max-width: 760px) {
+  .steps { grid-template-columns: minmax(0, 1fr); }
   .desk { grid-template-columns: minmax(0, 1fr); }
   .tickets summary, .tickets .head { grid-template-columns: 64px repeat(3, 1fr); }
   .tickets .date, .tickets .kind, .tickets .tok { display: none; }
@@ -195,7 +200,7 @@ pre.cmd { background: var(--surface); border: 1px solid var(--ring); border-radi
     <p class="meta" id="desk-note"></p>
     <div class="tabs" id="desk-tabs" role="tablist" aria-label="Recorded triage runs"></div>
     <div class="card desk" id="desk" role="tabpanel"></div>
-    <p class="meta" id="desk-how"></p>
+    <p class="meta" id="desk-how" style="margin-top: 12px"></p>
     <h3>Try it on your machine</h3>
     <pre class="cmd" id="desk-cmd"></pre>
   </section>
@@ -208,6 +213,13 @@ pre.cmd { background: var(--surface); border: 1px solid var(--ring); border-radi
     <div class="tiles" id="versus"></div>
     <p class="meta" id="versus-note" style="margin-top: 12px"></p>
     <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section aria-labelledby="h-decides">
+    <h2 id="h-decides">Where one learning decides</h2>
+    <p>Two reports of one problem, nine days apart in the test. Each was handled by new agent runs that share nothing but the
+      Meko datapack.</p>
+    <div class="steps" id="decides"></div>
   </section>
 
   <section aria-labelledby="h-tokens">
@@ -291,6 +303,8 @@ function markdown(text, attrs) {
   const parts = (text || "").split(/```[a-z]*\n?([\s\S]*?)```\n?/);
   return el("div", attrs, parts.map((part, i) => i % 2 ? el("pre", {}, el("code", {}, part.trimEnd())) : inline(part)));
 }
+// A learning in a search's hits: the issue it is filed under, and whose answer it holds when that is another report.
+const source = (h) => `uv#${h.issue}${h.reported_as && h.reported_as !== h.issue ? ` from uv#${h.reported_as}` : ""}`;
 const mark = (ok, label) => el("span", { class: ok ? "ok" : "bad" }, ok ? "✓" : "✗", label ? ` ${label}` : "");
 
 const tickets = DATA.tickets;
@@ -345,7 +359,7 @@ function stats(system, rows) {
         el("div", { class: "meta" }, `${r.runs.length} agent runs · ${k(sum(r, "tokens"))} tokens · ${Math.round(sum(r, "seconds"))} s of agent time · ${usd(sum(r, "cost_usd"))}`)),
       el("div", {}, el("h3", {}, "Triage searches the shared memory"),
         el("ul", {}, r.searches.map((s) => el("li", {}, el("code", { class: "mono" }, s.query), ": ",
-          s.learnings && s.learnings.length ? s.learnings.map((h) => `learning of uv#${h.issue} at place ${h.place}`).join(", ") : "no learning",
+          s.learnings && s.learnings.length ? s.learnings.map((h) => `learning of ${source(h)} at place ${h.place}`).join(", ") : "no learning",
           `, ${s.chunks - (s.learnings || []).length} passages of the docs`)))),
       el("div", {}, el("h3", {}, "Verdict"),
         el("div", { class: "big" }, r.known_issue ? `Known issue uv#${r.known_issue}` : r.verdict === "docs" ? "Answered by the docs" : "New"),
@@ -355,6 +369,7 @@ function stats(system, rows) {
             runs.slice(0, index).some((x) => x.ticket === n) ? " (learned in this session)" : ""]), ".") : null),
       el("div", {}, el("h3", {}, r.drafts.length > 1 ? "The reply, second draft" : "The drafted reply"),
         markdown(last.reply, { class: "reply" }),
+        r.resumed_at ? el("div", { class: "meta" }, "Written again later the same night, see the note below.") : null,
         r.drafts.length > 1 ? el("details", {}, el("summary", {}, "First draft and the reviewer's points"),
           markdown(r.drafts[0].reply, { class: "reply" }), points(r.drafts[0])) : null),
       el("div", {}, el("h3", {}, "Reviewer agent"),
@@ -382,7 +397,10 @@ function stats(system, rows) {
   show(0);
   document.getElementById("desk-how").append(
     "The four were run one after another in one datapack that started with the test's 22 learnings, brought up to date with GitHub. " +
-    "An earlier trial of the same four, on the test's own memory, recognised three; it answered uv#13632 from the docs. ",
+    "An earlier trial of the same four, on the test's own memory, recognised three; it answered uv#13632 from the docs. " +
+    `The replies to ${runs.filter((r) => r.resumed_at).map((r) => `uv#${r.ticket}`).join(", ")} are second versions. The first ones, which our ` +
+    "script had approved, said that the issue stays open or that a maintainer must still confirm its status. Now the solver and the reviewer are " +
+    "told that a known issue is closed as a duplicate, and the replies were written again about 40 minutes later from the same searches and verdicts. ",
     ...(DATA.video ? [el("a", { href: DATA.video }, "Two of these runs in the demo video"), "."] : []));
   document.getElementById("desk-cmd").textContent =
     "uv run triage https://github.com/astral-sh/uv/issues/23227   # any uv issue; about 40k Haiku tokens; never posts to GitHub";
@@ -421,7 +439,9 @@ document.getElementById("versus-note").textContent =
   `answered issue. The first time includes writing the maintainers' answer down as a learning and updating it when they answered again ` +
   `(without the updates: ${k(per(firstRows, "warm", (v) => v.own.tokens))} tokens, ${Math.round(per(firstRows, "warm", (v) => v.own.seconds))} s). ` +
   `A repeat saves tokens and searches against the crew without memory, but no time. Over all ${common.length} tickets the crew with memory ` +
-  `is slower: ${Math.round(same.warm.seconds)} s a ticket against ${Math.round(same.cold.seconds)} s, because it also writes its learnings and keeps them up to date.`;
+  `is slower: ${Math.round(same.warm.seconds)} s a ticket against ${Math.round(same.cold.seconds)} s. Most of that, ` +
+  `${avg(common, (t) => t.systems.warm.seconds - t.systems.warm.own.seconds).toFixed(1)} s, are later runs that write a learning again when the maintainers ` +
+  `answer again. Both crews run three agents: without memory the reviewer writes a learning on every ticket too, and it is thrown away.`;
 const CLOUD = DATA.cloud;
 const change = (now, before) => `${now < before ? "−" : "+"}${Math.round(Math.abs(now / before - 1) * 100)}%`;
 const tiles = document.getElementById("tiles");
@@ -570,6 +590,32 @@ document.getElementById("chart-caption").textContent =
     "one alone on the local Meko. Meko rates 16 of the datapack's 97 logged searches as high.";
 })();
 
+// The pair where a learning from one report is all the memory holds for the next
+(function decides() {
+  const next = tickets.find((t) => t.early && t.systems.warm.correct);
+  const first = next && tickets.find((t) => t.number === next.reused[0].ticket);
+  if (!first) { document.getElementById("h-decides").parentElement.remove(); return; }
+  const hits = (t) => t.systems.warm.runs[0].calls.flatMap((c) => c.learnings || []);
+  const verdict = (v) => v.known_issue ? `Known issue uv#${v.known_issue}` : v.verdict === "docs" ? "Answered by the docs" : "New";
+  const grade = (t, s) => t.grades ? `Graded blind: ${t.grades[s].resolution === "match" ? "matches" : t.grades[s].resolution === "miss" ? "misses" : "partly matches"} ` +
+    "what the maintainers replied." : "";
+  const link = (t) => el("a", { href: t.url }, `uv#${t.number}`);
+  const names = next.systems.cold.reply.includes(String(next.expect));
+  document.getElementById("decides").append(
+    el("div", { class: "card" }, el("h3", {}, link(first), `, ${first.date}`), el("p", {}, `“${first.title}”`),
+      el("p", {}, `Triage searches ${first.systems.warm.runs[0].calls.length} times and finds ${hits(first).length || "no"} learning.`),
+      el("div", { class: "big" }, verdict(first.systems.warm)),
+      el("p", {}, `A maintainer answers on ${next.reused[0].answered}: tracked in uv#${next.expect}. The reviewer agent writes that down as a learning.`)),
+    el("div", { class: "card" }, el("h3", {}, link(next), `, ${next.date}`), el("p", {}, `“${next.title}”`),
+      el("p", {}, `Another triage run finds ${hits(next).length} learning, at place ${hits(next)[0].place}: the one from uv#${hits(next)[0].reported_as}.`),
+      el("div", { class: "big" }, verdict(next.systems.warm)),
+      el("p", {}, `The solver answers from it without a search. ${grade(next, "warm")} ${k(next.systems.warm.tokens)} tokens.`)),
+    el("div", { class: "card" }, el("h3", {}, link(next), " without memory"), el("p", {}, "The same agents, no learnings."),
+      el("p", {}, `Triage searches the docs only.`),
+      el("div", { class: "big" }, verdict(next.systems.cold)),
+      el("p", {}, `${names ? "" : `The reply never says that the request is tracked in uv#${next.expect}. `}${grade(next, "cold")} ${k(next.systems.cold.tokens)} tokens.`)));
+})();
+
 // Reuse list
 (function reuse() {
   const list = document.getElementById("reuse");
@@ -622,7 +668,7 @@ document.getElementById("chart-caption").textContent =
         const steps = el("ol");
         for (const r of v.runs) {
           const calls = r.calls.map((c) => el("div", { class: "mono" }, `${c.tool}${c.source ? ` [${c.source}]` : ""}${c.query ? `: ${c.query}` : ""}` +
-            (c.learnings && c.learnings.length ? ` -> learnings ${c.learnings.map((h) => `uv#${h.issue} at ${h.place}`).join(", ")}` : "")));
+            (c.learnings && c.learnings.length ? ` -> learnings ${c.learnings.map((h) => `${source(h)} at ${h.place}`).join(", ")}` : "")));
           steps.append(el("li", {}, el("strong", {}, r.role), el("span", { class: "meta" }, ` · ${k(r.tokens)} tokens · ${Math.round(r.seconds)} s`),
             calls, r.answer.reasoning ? el("div", { class: "why" }, `Reasoning: ${r.answer.reasoning}`) : null,
             r.answer.plan ? el("div", { class: "why" }, `Plan: ${r.answer.plan}`) : null));
@@ -649,7 +695,8 @@ document.getElementById("chart-caption").textContent =
   [
     "Tickets: uv issues in date order. The crew with memory saw each one as it read when it was opened: its title and text then, no comments. The crew without memory and the one prompt, recorded for the first version, saw 9 issues under titles they got later. The titles on this page are today's. A repeat is an issue the maintainers closed as a duplicate of an earlier ticket in the stream; a first report is the issue they pointed to; an unrelated issue is one no earlier ticket covers.",
     "Each agent is a headless Claude Code run in an empty folder with only its role's Meko tools, so its tokens are its own work (including Claude Code's own system prompt). Prices are API prices for Claude Haiku 5.5, prompt caching included. Time is the agents' time, one after another.",
-    "The crews with and without memory run the same agents on the same docs. Without memory no learning is looked up or saved; its triage and solver never see a maintainer's reply, its reviewer read the ticket's own replies whatever their date, which touches only its token count. With memory, a learning is saved only from the maintainers' real reply, when that reply came, and updated when they answered again: the human decision.",
+    "The crews with and without memory run the same agents on the same docs. Without memory no learning is looked up or saved. Its triage and solver never see a maintainer's reply; its reviewer read the ticket's own replies whatever their date and wrote a learning that was thrown away, which touches only its tokens and time. With memory, a learning is saved only from the maintainers' real reply, when that reply came, and updated when they answered again: the human decision.",
+    "An issue memory does not know costs the crew with memory 27% more tokens than the crew without it (16 tickets). More than half of the difference are the later runs that update a learning when the maintainers answer again; the rest comes from two triage runs that had to repeat an answer that broke its format (uv#1910, uv#14308). Without these two tickets it is 19%.",
     "The one prompt is one call per ticket with all uv docs (about 207k tokens) and every earlier ticket's opening and maintainer replies. It grows by about 330 tokens per earlier ticket. 6 of its 36 calls took a third turn, which sends the prompt again; without them it costs 4.7 times the tokens of the crew with memory, not 5.5.",
     "The judge (the same model) grades the three drafts blind, in a shuffled order per ticket, against the maintainers' replies among the first 30 comments of the issue and, for a repeat, of the issue it duplicates, whatever their date. 10 of the 17 repeats point to an issue with more comments than that; for 6 of them the maintainers wrote more further down, which neither the memory nor the judge has.",
     "A reply that names a feature shipped later counts as not matching, although it can be right today: the docs are today's, and four of the learned issues have since been closed as completed. So \"matching\" and \"wrong claims\" measure agreement with what the maintainers wrote then.",

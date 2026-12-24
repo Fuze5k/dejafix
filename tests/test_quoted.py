@@ -104,6 +104,45 @@ def test_what_memory_saves_and_what_it_costs(readme: str, runs: Any, groups: dic
     assert f"without them it is {rest['tokens'] / ours['tokens']:.1f} times" in readme
 
 
+def test_why_the_crew_with_memory_costs_more(readme: str, runs: Any, groups: dict[str, list[int]]) -> None:
+    """Later updates and two repeated answers, not the writing of learnings: the crew without memory does that too."""
+    cold, warm = (runs[name] for name in list(SYSTEMS)[:2])
+    reviewers = {n: next(r for r in record["runs"] if r["role"] == "reviewer") for n, record in cold.items()}
+    assert all(r["answer"]["learning"] for r in reviewers.values())
+    thrown_away = [reviewers[n] for n in groups["repeat"]]
+    tokens, seconds = (sum(r[k] for r in thrown_away) / 17 for k in ("tokens", "seconds"))
+    assert f"{tokens / 1000:.1f}k of the 47.9k tokens and {seconds:.0f} of the 26 s" in readme
+
+    def updates(group: str, key: str) -> float:
+        own, every = (cost_of(warm, groups[group], updates=u)[key] for u in (False, True))
+        return every - own
+
+    assert f"{updates('common', 'seconds'):.1f} s of the difference are later runs" in readme
+    dearer = cost_of(warm, groups["other"])["tokens"] - cost_of(cold, groups["other"])["tokens"]
+    assert f"{updates('other', 'tokens') / 1000:.1f}k of these {dearer / 1000:.1f}k tokens" in readme
+    repeated = [n for n in groups["other"] if warm[n]["runs"][0]["turns"] > 4]
+    assert repeated == [1910, 14308]
+    rest = [n for n in groups["other"] if n not in repeated]
+    share = cost_of(warm, rest)["tokens"] / cost_of(cold, rest)["tokens"] - 1
+    assert f"Without these two tickets it is {share * 100:.0f}%" in readme
+
+
+def test_one_learning_decides_uv_11300(runs: Any) -> None:
+    cold, warm = (runs[name] for name in list(SYSTEMS)[:2])
+    assert [c["found"]["learnings"] for c in warm[11027]["runs"][0]["calls"]] == [[], []]
+    found = [h for c in warm[11300]["runs"][0]["calls"] for h in c["found"]["learnings"]]
+    assert [(h["issue"], h["reported_as"], h["place"]) for h in found] == [(6794, 11027, 1)]
+    assert "6794" in warm[11300]["reply"] and "6794" not in cold[11300]["reply"]
+
+
+def test_no_reply_to_a_duplicate_leaves_it_open() -> None:
+    for line in (RESULTS / "v2-desk.jsonl").read_text().splitlines():
+        record = json.loads(line)
+        reply = record["drafts"][-1]["reply"].lower()
+        for words in ("leaving this open", "a maintainer needs", "for a maintainer to"):
+            assert words not in reply, record["ticket"]
+
+
 def test_the_page_holds_the_records_and_nothing_private() -> None:
     page = (ROOT / "docs/index.html").read_text()
     found = re.search(r'<script type="application/json" id="data">(.*?)</script>', page, re.DOTALL)

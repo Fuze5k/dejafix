@@ -55,15 +55,38 @@ def mean(values: Iterable[float]) -> float:
     return sum(values) / len(values) if values else 0.0
 
 
-def cost_of(records: Records, numbers: list[int]) -> dict[str, float]:
-    """What the tickets cost on average, the later updates of their learnings included; the cost is a total."""
-    runs = {n: all_runs(records[n]) for n in numbers}
+def cost_of(records: Records, numbers: list[int], *, updates: bool = True) -> dict[str, float]:
+    """What the tickets cost on average; the cost in dollars is a total. `updates`: the later runs that kept the
+    tickets' learnings up to date count too."""
+    runs = {n: all_runs(records[n]) if updates else records[n]["runs"] for n in numbers}
     return {
         "tokens": mean(sum(r["tokens"] for r in rs) for rs in runs.values()),
         "seconds": mean(sum(r["seconds"] for r in rs) for rs in runs.values()),
         "calls": mean(sum(r["tool_calls"] for r in rs) for rs in runs.values()),
+        "turns": mean(sum(r["turns"] for r in rs) for rs in runs.values()),
         "usd": sum(r["cost_usd"] for rs in runs.values() for r in rs),
     }
+
+
+def first_against_repeat(systems: dict[str, Records], early: list[int]) -> list[str]:
+    """What the theme asks for: the first report of a problem against a repeat of it, in tokens, time and steps."""
+    common = [n for n in next(iter(systems.values())) if all(n in records for records in systems.values())]
+    any_records = next(iter(systems.values()))
+    first = [n for n in common if any_records[n]["stream_role"] == "first"]
+    repeats = [n for n in common if any_records[n]["stream_role"] == "repeat" and n not in early]
+    lines = [
+        f"first reports ({len(first)}) against repeats of an answered issue ({len(repeats)}), per ticket"
+    ]
+    for name, records in systems.items():
+        rows = {"first": cost_of(records, first), "repeat": cost_of(records, repeats)}
+        if name.startswith("warm"):
+            rows["first, without the later updates of its learning"] = cost_of(records, first, updates=False)
+        for label, cost in rows.items():
+            lines.append(
+                f"  {name}, {label}: {cost['tokens'] / 1000:.1f}k tokens, {cost['seconds']:.0f} s, "
+                f"{cost['calls']:.1f} Meko calls, {cost['turns']:.1f} model turns"
+            )
+    return lines
 
 
 def table(systems: dict[str, Records], early: list[int]) -> list[str]:
@@ -122,7 +145,8 @@ def main() -> None:
     }
     warm = {name: records for name, records in systems.items() if name.startswith("warm")}
     early = early_repeats(next(iter(warm.values())))
-    print("\n".join(table(systems, early)))
+    print("\n".join(first_against_repeat(systems, early)))
+    print("\n" + "\n".join(table(systems, early)))
     for name, records in warm.items():
         repeats = {n: r for n, r in records.items() if r["stream_role"] == "repeat"}
         timely = [r for n, r in repeats.items() if n not in early]
@@ -153,7 +177,7 @@ def main() -> None:
         print(f"  {len(searches)} context_search calls, sources asked for: {sorted(sources)}")
         if name in JUDGED and (args.results / JUDGED[name][0]).exists():
             judge = load_records(args.results / JUDGED[name][0])
-            print("  blind grades against everything the maintainers said:")
+            print("  blind grades against the maintainers' replies among the first 30 comments:")
             print("\n".join(f"  {line}" for line in grades(judge, early, ("cold", "warm", "baseline"))))
 
 

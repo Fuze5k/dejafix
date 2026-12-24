@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DejaFix runs</title>
+<title>DejaFix: support agents that never solve the same issue twice</title>
 <style>
 :root {
   color-scheme: light;
@@ -137,11 +137,44 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
 .trace ol { margin: var(--space-1) 0 0; padding-left: var(--space-6); }
 .trace code, .mono { font-family: var(--mono); font-size: 13px; }
 .trace .why { color: var(--ink-2); font-size: 14px; }
+.trace .reply { overflow-wrap: anywhere; }
+.reply code, .why code, .said code { font-family: var(--mono); font-size: 0.92em; background: color-mix(in srgb, var(--ink) 7%, transparent); border-radius: 4px; padding: 0 3px; }
+.reply pre { white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 6px; padding: var(--space-2) var(--space-3); margin: var(--space-2) 0; }
+.reply pre code { background: none; padding: 0; }
+.tickets summary::before { content: ""; position: absolute; left: 4px; top: 18px; border-left: 6px solid var(--muted); border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
+.tickets details[open] > summary::before { transform: rotate(90deg); }
+.tickets summary { position: relative; padding-left: 20px; }
+.tickets .head { padding-left: 20px; }
+.tickets summary:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .notes li { margin-bottom: var(--space-2); max-width: 80ch; }
+.tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.tabs button { font: 600 14px/1.35 var(--font); text-align: left; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: var(--radius); padding: var(--space-2) var(--space-3); min-height: 44px; cursor: pointer; }
+.tabs button span { display: block; font-weight: 400; color: var(--ink-2); }
+.tabs button[aria-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4) var(--space-6); }
+.desk > .wide { grid-column: 1 / -1; }
+.desk h3 { font-size: 14px; color: var(--ink-2); margin: 0 0 var(--space-1); font-weight: 600; }
+.desk .big { font-size: 20px; font-weight: 600; }
+.desk ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); font-size: 14px; color: var(--ink-2); }
+.desk .reply { white-space: pre-wrap; font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+.desk .why { font-size: 14px; }
+.desk details { font-size: 14px; color: var(--ink-2); margin-top: var(--space-2); }
+.desk summary { cursor: pointer; }
+.truth { border-left: 4px solid var(--good); padding-left: var(--space-3); }
+.cmd { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+pre.cmd { background: var(--surface); border: 1px solid var(--ring); border-radius: var(--radius); padding: var(--space-3); white-space: pre-wrap; margin: 0 0 var(--space-3); }
 @media (max-width: 760px) {
-  .tickets summary, .tickets .head { grid-template-columns: 64px 1fr repeat(3, 40px); }
+  .desk { grid-template-columns: minmax(0, 1fr); }
+  .tickets summary, .tickets .head { grid-template-columns: 64px repeat(3, 1fr); }
   .tickets .date, .tickets .kind, .tickets .tok { display: none; }
+  .tickets .title { grid-column: 1 / -1; grid-row: 2; }
+  .tickets .head .title { display: none; }
   .tile .value { font-size: 26px; }
+  .stack thead { display: none; }
+  .stack, .stack tbody, .stack tr, .stack th, .stack td { display: block; width: auto; }
+  .stack tr { border-bottom: 1px solid var(--axis); padding: var(--space-2) 0; }
+  .stack th, .stack td, .stack td.num { border: 0; text-align: left; padding: 2px var(--space-1); white-space: normal; }
+  .stack td::before { content: attr(data-label) ": "; color: var(--ink-2); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -150,17 +183,30 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
 <main>
   <header>
     <h1>DejaFix: support agents that never solve the same issue twice</h1>
-    <p class="lede">A triage, solver and reviewer crew sharing one <a href="https://mekodata.ai">Meko</a> datapack,
-      replayed on real <a href="https://github.com/astral-sh/uv">astral-sh/uv</a> issues in the order things happened:
-      an issue is opened, its maintainers answer, the memory learns. GitHub gives the ground truth: the issues the uv
-      maintainers closed as duplicates, and what they replied.</p>
-    <p class="lede">The first version of this page let later maintainer replies into memory; since December 2026 every
-      learning holds only what had been written by then, and the warm crew's numbers were run again.</p>
-    <p class="meta" id="meta"></p>
+    <p class="lede">A crew of three Claude agents for open-source maintainers: triage looks the new issue up, solver drafts
+      the reply, reviewer checks it. They share one <a href="https://mekodata.ai">Meko</a> datapack, where every answer a
+      maintainer approves becomes a learning the next agent finds. Here they work on
+      <a href="https://github.com/astral-sh/uv">uv</a>, the Python package manager, whose maintainers have closed more than
+      280 issues as duplicates.</p>
   </header>
 
+  <section aria-labelledby="h-desk">
+    <h2 id="h-desk">An issue the crew has never seen</h2>
+    <p class="meta" id="desk-note"></p>
+    <div class="tabs" id="desk-tabs" role="tablist" aria-label="Recorded triage runs"></div>
+    <div class="card desk" id="desk" role="tabpanel"></div>
+    <p class="meta" id="desk-how"></p>
+    <h3>Try it on your machine</h3>
+    <pre class="cmd" id="desk-cmd"></pre>
+  </section>
+
   <section aria-labelledby="h-results">
-    <h2 id="h-results">Results</h2>
+    <h2 id="h-results">The test: a first report against a repeat</h2>
+    <p>We replayed 41 real uv issues in the order things happened: an issue is opened, its maintainers answer, the memory
+      learns. GitHub gives the ground truth: the issues the uv maintainers closed as duplicates, and what they replied.</p>
+    <p class="meta" id="meta"></p>
+    <div class="tiles" id="versus"></div>
+    <p class="meta" id="versus-note" style="margin-top: 12px"></p>
     <div class="tiles" id="tiles"></div>
   </section>
 
@@ -174,14 +220,25 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
   </section>
 
   <section aria-labelledby="h-compare">
-    <h2 id="h-compare">Cold crew, warm crew and the stuffed prompt</h2>
+    <h2 id="h-compare">With memory, without it, and everything in one prompt</h2>
     <p class="meta" id="compare-caption"></p>
-    <div class="card scroll"><table id="compare"></table></div>
+    <div class="card scroll"><table id="compare" class="stack"></table></div>
+    <p class="meta" id="compare-note" style="margin-top: 12px"></p>
+  </section>
+
+  <section aria-labelledby="h-loop">
+    <h2 id="h-loop">When the crew misses a repeat</h2>
+    <p>On Meko Cloud the crew missed two repeats. Both times the right learning came first in the first search, and triage
+      judged it a different problem. A uv maintainer had linked the original issue; that link is the correction. The answer
+      is learned as another report of the original, and the searches that failed are run again: by us for the place, and by
+      Meko's self-learning (<code class="mono">selflearning_verify</code>) for its own rating.</p>
+    <div class="card scroll"><table id="loops" class="stack"></table></div>
+    <p class="meta" id="loops-note" style="margin-top: 12px"></p>
   </section>
 
   <section aria-labelledby="h-reuse">
     <h2 id="h-reuse">Fixes reused across agents</h2>
-    <p>Each line is a repeat the warm crew recognised: its triage agent found a learning the reviewer agent had saved
+    <p>Each line is a repeat the crew with memory recognised: its triage agent found a learning the reviewer agent had saved
       from an earlier maintainer answer, and the solver answered from it without searching again. The answer's date is
       always before the repeat's.</p>
     <div class="card"><ul class="reuse" id="reuse"></ul></div>
@@ -190,7 +247,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
   <section aria-labelledby="h-stream">
     <h2 id="h-stream">The ticket stream</h2>
     <p>Open a ticket to see each agent's Meko calls, reasoning and plan, the drafted replies, and the judge's grades.</p>
-    <div class="card tickets scroll" id="tickets"></div>
+    <div class="card tickets" id="tickets"></div>
   </section>
 
   <section aria-labelledby="h-notes">
@@ -202,8 +259,9 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); 
 <script>
 "use strict";
 const DATA = JSON.parse(document.getElementById("data").textContent);
-const NAMES = { warm: "Warm crew (Meko memory)", cold: "Cold crew (no memory)", baseline: "Stuffed prompt (v1 run)" };
-const SHORT = { warm: "Warm", cold: "Cold", baseline: "Stuffed" };
+const NAMES = { warm: "Crew with memory", cold: "Crew without memory", baseline: "Everything in one prompt" };
+const SHORT = { warm: "With", cold: "Without", baseline: "Prompt" };
+const issueUrl = (n) => `https://github.com/astral-sh/uv/issues/${n}`;
 const ORDER = ["warm", "cold", "baseline"];
 const KINDS = [["repeat", "Repeats"], ["early", "Early repeats"], ["first", "First reports"], ["new", "Unrelated"]];
 const kindOf = (t) => t.early ? "early" : t.role;
@@ -214,7 +272,7 @@ function el(tag, attrs, ...children) {
     if (value === undefined || value === null || value === false) continue;
     if (key === "class") node.className = value; else node.setAttribute(key, value);
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
@@ -223,6 +281,16 @@ function el(tag, attrs, ...children) {
 const k = (n) => `${(n / 1000).toFixed(1)}k`;
 const usd = (n, digits = 3) => `$${n.toFixed(digits)}`;
 const avg = (rows, f) => rows.length ? rows.reduce((s, r) => s + f(r), 0) / rows.length : 0;
+// The agents write Markdown: code, code blocks and bold are shown as such, the rest as it is.
+function inline(text) {
+  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part) =>
+    part.startsWith("`") && part.length > 2 ? el("code", {}, part.slice(1, -1))
+      : part.startsWith("**") && part.length > 4 ? el("strong", {}, part.slice(2, -2)) : part);
+}
+function markdown(text, attrs) {
+  const parts = (text || "").split(/```[a-z]*\n?([\s\S]*?)```\n?/);
+  return el("div", attrs, parts.map((part, i) => i % 2 ? el("pre", {}, el("code", {}, part.trimEnd())) : inline(part)));
+}
 const mark = (ok, label) => el("span", { class: ok ? "ok" : "bad" }, ok ? "✓" : "✗", label ? ` ${label}` : "");
 
 const tickets = DATA.tickets;
@@ -240,6 +308,7 @@ function stats(system, rows) {
     repeats: repeats.length,
     exact: repeats.filter((t) => t.systems[system].exact).length,
     tokens: avg(views, (v) => v.tokens),
+    turns: avg(views, (v) => v.turns),
     cost: views.reduce((s, v) => s + v.cost, 0),
     seconds: avg(views, (v) => v.seconds),
     calls: avg(views, (v) => v.meko_calls),
@@ -249,6 +318,77 @@ function stats(system, rows) {
     wrong: grades.filter((g) => g.wrong_claim).length,
   };
 }
+
+// The triage command at work
+(function desk() {
+  const runs = DATA.desk;
+  if (!runs.length) { document.getElementById("h-desk").parentElement.remove(); return; }
+  document.getElementById("desk-note").textContent =
+    `Recorded runs of ${runs[0].recorded_at.slice(0, 10)}, not a live service. These ${runs.length} issues are all that the uv ` +
+    "maintainers closed as duplicates of an issue in our test and that the test did not use. The agents saw the issue's title and " +
+    "text and the shared memory, never the replies on GitHub. The maintainer's part was typed by our recording script, not by a person.";
+  const tabs = document.getElementById("desk-tabs"), panel = document.getElementById("desk");
+  const sum = (r, key) => r.runs.reduce((total, run) => total + run[key], 0);
+  function show(index) {
+    [...tabs.children].forEach((tab, i) => { tab.setAttribute("aria-selected", i === index); tab.tabIndex = i === index ? 0 : -1; });
+    const r = runs[index];
+    const last = r.drafts[r.drafts.length - 1];
+    const points = (draft) => draft.problems && draft.problems.length
+      ? el("ul", {}, draft.problems.map((p) => el("li", {}, inline(p)))) : null;
+    const decided = {
+      approve: r.drafts.length > 1 ? "Asked for a redraft with the reviewer's points, then approved it." : "Approved the reply.",
+      correct: "Rejected the draft and gave the right answer, after what the uv maintainers had replied on GitHub:",
+      skip: "Skipped.",
+    }[r.decision];
+    panel.replaceChildren(
+      el("div", { class: "wide" }, el("a", { href: r.url }, `uv#${r.ticket}`), ` opened ${r.opened}: `, el("strong", {}, r.title),
+        el("div", { class: "meta" }, `${r.runs.length} agent runs · ${k(sum(r, "tokens"))} tokens · ${Math.round(sum(r, "seconds"))} s of agent time · ${usd(sum(r, "cost_usd"))}`)),
+      el("div", {}, el("h3", {}, "Triage searches the shared memory"),
+        el("ul", {}, r.searches.map((s) => el("li", {}, el("code", { class: "mono" }, s.query), ": ",
+          s.learnings && s.learnings.length ? s.learnings.map((h) => `learning of uv#${h.issue} at place ${h.place}`).join(", ") : "no learning",
+          `, ${s.chunks - (s.learnings || []).length} passages of the docs`)))),
+      el("div", {}, el("h3", {}, "Verdict"),
+        el("div", { class: "big" }, r.known_issue ? `Known issue uv#${r.known_issue}` : r.verdict === "docs" ? "Answered by the docs" : "New"),
+        el("div", { class: "why said" }, inline(r.reasoning || "")),
+        r.answered_from.length ? el("div", { class: "meta" }, "Answered from the learnings written on ",
+          r.answered_from.flatMap((n, i) => [i ? ", " : "", el("a", { href: issueUrl(n) }, `uv#${n}`),
+            runs.slice(0, index).some((x) => x.ticket === n) ? " (learned in this session)" : ""]), ".") : null),
+      el("div", {}, el("h3", {}, r.drafts.length > 1 ? "The reply, second draft" : "The drafted reply"),
+        markdown(last.reply, { class: "reply" }),
+        r.drafts.length > 1 ? el("details", {}, el("summary", {}, "First draft and the reviewer's points"),
+          markdown(r.drafts[0].reply, { class: "reply" }), points(r.drafts[0])) : null),
+      el("div", {}, el("h3", {}, "Reviewer agent"),
+        el("div", { class: "why" }, last.approved ? "No objection. It advises; the maintainer decides." : "Objects. It advises; the maintainer decides."), points(last),
+        el("h3", { style: "margin-top: 12px" }, "The maintainer's decision"), el("div", { class: "why" }, decided),
+        r.maintainer_words ? el("div", { class: "said" }, "“", inline(r.maintainer_words), "”") : null,
+        el("h3", { style: "margin-top: 12px" }, "What the crew learned"),
+        el("details", {}, el("summary", {}, `Filed under uv#${r.learning_filed_under}, for every agent of the datapack`),
+          el("div", { class: "said" }, inline(r.learning || "")))),
+      el("div", { class: "wide truth" }, el("h3", {}, "What the uv maintainers did on GitHub (shown after the decision)"),
+        el("div", {}, r.on_github[0].toUpperCase() + r.on_github.slice(1))),
+    );
+  }
+  runs.forEach((r, i) => {
+    const tab = el("button", { type: "button", role: "tab" }, `uv#${r.ticket}`, el("span", {}, r.title));
+    tab.addEventListener("click", () => show(i));
+    tab.addEventListener("keydown", (event) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (!step) return;
+      const next = (i + step + runs.length) % runs.length;
+      show(next); tabs.children[next].focus();
+    });
+    tabs.append(tab);
+  });
+  show(0);
+  document.getElementById("desk-how").append(
+    "The four were run one after another in one datapack that started with the test's 22 learnings, brought up to date with GitHub. " +
+    "An earlier trial of the same four, on the test's own memory, recognised three; it answered uv#13632 from the docs. ",
+    ...(DATA.video ? [el("a", { href: DATA.video }, "Two of these runs in the demo video"), "."] : []));
+  document.getElementById("desk-cmd").textContent =
+    "uv run triage https://github.com/astral-sh/uv/issues/23227   # any uv issue; about 40k Haiku tokens; never posts to GitHub";
+  document.getElementById("desk-cmd").after(el("p", { class: "meta" }, "It needs Meko on your machine (no account), the gh CLI and Claude Code: ",
+    el("a", { href: "https://github.com/Fuze5k/dejafix#setup" }, "setup in the README"), "."));
+})();
 
 // Meta line
 document.getElementById("meta").textContent =
@@ -266,19 +406,38 @@ function tile(label, value, sub) {
   return el("div", { class: "card tile" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value),
     el("div", { class: "sub" }, sub));
 }
+// First time against repeat, the crew with memory; the same repeats without memory next to it
+const firstRows = common.filter((t) => t.role === "first");
+const per = (rows, s, f) => avg(rows, (t) => f(t.systems[s]));
+const versus = [
+  ["Tokens", (v) => v.tokens, k], ["Time", (v) => v.seconds, (n) => `${Math.round(n)} s`],
+  ["Meko calls", (v) => v.meko_calls, (n) => n.toFixed(1)], ["Model turns", (v) => v.turns, (n) => n.toFixed(1)],
+];
+document.getElementById("versus").append(...versus.map(([label, f, format]) =>
+  tile(`${label}: first time, then a repeat`, `${format(per(firstRows, "warm", f))} → ${format(per(repeatRows, "warm", f))}`,
+    `The same repeats without memory: ${format(per(repeatRows, "cold", f))}`)));
+document.getElementById("versus-note").textContent =
+  `Averages per ticket, the crew with memory on a local Meko: ${firstRows.length} first reports against ${repeatRows.length} repeats of an ` +
+  `answered issue. The first time includes writing the maintainers' answer down as a learning and updating it when they answered again ` +
+  `(without the updates: ${k(per(firstRows, "warm", (v) => v.own.tokens))} tokens, ${Math.round(per(firstRows, "warm", (v) => v.own.seconds))} s). ` +
+  `A repeat saves tokens and searches against the crew without memory, but no time. Over all ${common.length} tickets the crew with memory ` +
+  `is slower: ${Math.round(same.warm.seconds)} s a ticket against ${Math.round(same.cold.seconds)} s, because it also writes its learnings and keeps them up to date.`;
+const CLOUD = DATA.cloud;
+const change = (now, before) => `${now < before ? "−" : "+"}${Math.round(Math.abs(now / before - 1) * 100)}%`;
 const tiles = document.getElementById("tiles");
 tiles.append(
   tile("Repeats recognised once answered", `${allTimely.warm.exact}/${allTimely.warm.repeats}`,
-    `Warm crew, same issue as the maintainers' duplicate link. Cold crew: ${allTimely.cold.exact}. ` +
-    `${earlyRows.length} more repeats came before any answer.`),
-  tile("Tokens per repeat", k(perRepeat.warm),
-    `Cold crew ${k(perRepeat.cold)}, stuffed prompt ${k(perRepeat.baseline)}, on ${repeatRows.length} repeats.`),
-  tile(`Cost of ${common.length} tickets`, usd(same.warm.cost),
-    `Stuffed prompt ${usd(same.baseline.cost)}, cold crew ${usd(same.cold.cost)}. API prices.`),
+    "Each as the issue the maintainers linked. The crew without memory cannot name an earlier issue, by design. " +
+    `On Meko Cloud ${CLOUD.repeats_named}. Three more repeats came before the original had an answer.`),
+  tile("Tokens of a repeat, against no memory", change(perRepeat.warm, perRepeat.cold),
+    `On a local Meko. On Meko Cloud ${change(CLOUD.repeat_tokens, perRepeat.cold)}. An issue memory does not know costs more, so over ` +
+    `all ${common.length} tickets it is ${change(same.warm.tokens, same.cold.tokens)}, and on Meko Cloud ${change(CLOUD.tokens, same.cold.tokens)}.`),
+  tile(`Cost of ${common.length} tickets`, usd(same.warm.cost, 2),
+    `Without memory ${usd(same.cold.cost, 2)}, one prompt ${usd(same.baseline.cost, 2)}. API prices.`),
 );
 if (judged.length) {
   tiles.append(tile("Replies matching the maintainers", `${same.warm.match}/${same.warm.judged}`,
-    `Cold crew ${same.cold.match}, stuffed prompt ${same.baseline.match}. Graded blind by a judge model.`));
+    `Without memory ${same.cold.match}, one prompt ${same.baseline.match}. Graded blind by a judge model.`));
 }
 
 // Chart: tokens per ticket by kind, the same tickets for every system
@@ -360,8 +519,8 @@ document.getElementById("chart-caption").textContent =
 // Comparison table
 (function compare() {
   const table = document.getElementById("compare");
-  const head = ["System", "Right", "Repeats, exact", "Tokens a ticket", "Cost", "Time", "Meko calls"];
-  if (judged.length) head.push("Replies matching", "Wrong claims");
+  const head = ["Per ticket", "Right", "Repeats named", "Tokens", "Time", "Meko calls", `Cost, all ${common.length}`];
+  if (judged.length) head.push("Replies match", "Wrong claims");
   table.append(el("thead", {}, el("tr", {}, head.map((h, i) => el("th", { class: i ? "num" : "", scope: "col" }, h)))));
   const body = el("tbody");
   for (const s of ORDER) {
@@ -371,21 +530,44 @@ document.getElementById("chart-caption").textContent =
       el("td", { class: "num" }, `${fair[s].right}/${fair[s].n}`),
       el("td", { class: "num" }, `${fair[s].exact}/${fair[s].repeats}`),
       el("td", { class: "num" }, k(st.tokens)),
-      el("td", { class: "num" }, usd(st.cost)),
       el("td", { class: "num" }, `${Math.round(st.seconds)} s`),
       el("td", { class: "num" }, s === "baseline" ? "–" : st.calls.toFixed(1)),
+      el("td", { class: "num" }, usd(st.cost, 2)),
     ];
     if (judged.length) {
       cells.push(el("td", { class: "num" }, `${st.match}/${st.judged}`), el("td", { class: "num" }, st.wrong));
     }
+    cells.slice(1).forEach((cell, i) => cell.setAttribute("data-label", head[i + 1]));
     body.append(el("tr", {}, cells));
   }
   table.append(body);
   document.getElementById("compare-caption").textContent =
     `The ${common.length} tickets all three ran. "Right": a repeat named the right issue; a first report or an unrelated ` +
     `issue was not called a known one. ${common.length - timely.length} repeats opened before any answer are left out of ` +
-    `"right". The stuffed prompt holds all uv docs and every earlier ticket with the maintainers' replies, later ones ` +
-    `included: it was recorded for the first version and not run again.`;
+    `"right". The crew with memory ran again in December 2026, in the order things happened, on a local Meko. The other two rows are ` +
+    `the first version's runs of November. The crew without memory cannot name an earlier issue, by design. The one prompt holds all ` +
+    `uv docs and every earlier ticket with the maintainers' replies, later ones included.`;
+  document.getElementById("compare-note").textContent =
+    "Correction: the first version of this page let maintainer replies into memory that were written after the repeat they helped to " +
+    `answer. Now a learning holds only what had been written by then. On Meko Cloud the same crew got ${CLOUD.right} right at ${k(CLOUD.tokens)} ` +
+    `tokens and ${Math.round(CLOUD.seconds)} s a ticket; its searches return other and longer passages, so it is not like for like with the local rows.`;
+})();
+
+// The self-learning loop
+(function loops() {
+  if (!DATA.loops.length) { document.getElementById("h-loop").parentElement.remove(); return; }
+  const table = document.getElementById("loops");
+  const head = ["Missed", "The triage's search", "Place of the learning, before", "after", "Meko's rating, before", "after"];
+  table.append(el("thead", {}, el("tr", {}, head.map((h) => el("th", { scope: "col" }, h)))));
+  const place = (n) => n === null ? "not found" : `${n}`;
+  table.append(el("tbody", {}, DATA.loops.flatMap((loop) => loop.searches.map((s, i) => el("tr", {},
+    [i ? null : el("a", { href: issueUrl(loop.ticket) }, `uv#${loop.ticket}`), el("span", { class: "mono" }, s.query),
+      place(s.before), el("strong", {}, place(s.after)), s.rated ? s.rated[0] : "–", s.rated ? el("strong", {}, s.rated[1]) : "–",
+    ].map((cell, c) => el("td", { "data-label": c ? head[c] + (c === 3 ? " (place)" : c === 5 ? " (rating)" : "") : "Missed" }, cell || (c ? "" : `uv#${loop.ticket}`))))))));
+  document.getElementById("loops-note").textContent =
+    "uv#20907 is a duplicate of uv#15238, uv#16122 of uv#2500. What this shows is that two searches which had not found the learning find it now, " +
+    "not that a later report was won by it: uv#16541, the next report of uv#2500, was recognised from both learnings on Meko Cloud, and from the first " +
+    "one alone on the local Meko. Meko rates 16 of the datapack's 97 logged searches as high.";
 })();
 
 // Reuse list
@@ -401,7 +583,7 @@ document.getElementById("chart-caption").textContent =
         `uv#${u.ticket}`), ` (${u.answered})`]), " ",
       mark(w.exact, w.exact ? "exact" : `named uv#${w.known_issue}`),
       el("span", { class: "meta" }, ` · ${k(w.tokens)} tokens, ${w.meko_calls} Meko calls` +
-        (c ? ` (cold: ${k(c.tokens)}, ${c.meko_calls})` : ""))));
+        (c ? ` (without memory: ${k(c.tokens)}, ${c.meko_calls})` : ""))));
   }
 })();
 
@@ -409,8 +591,8 @@ document.getElementById("chart-caption").textContent =
 (function stream() {
   const root = document.getElementById("tickets");
   root.append(el("div", { class: "head", "aria-hidden": "true" },
-    el("span", { class: "date" }, "Opened"), el("span", {}, "Issue"), el("span", {}, "Title"), el("span", { class: "kind" }, "Kind"),
-    ORDER.map((s) => el("span", { class: "c" }, SHORT[s])), el("span", { class: "num tok" }, "Warm tokens")));
+    el("span", { class: "date" }, "Opened"), el("span", {}, "Issue"), el("span", { class: "title" }, "Title"), el("span", { class: "kind" }, "Kind"),
+    ORDER.map((s) => el("span", { class: "c" }, SHORT[s])), el("span", { class: "num tok" }, "Tokens")));
   const verdictText = (v) => v ? `${v.verdict}${v.known_issue ? ` uv#${v.known_issue}` : ""}` : "not run";
   for (const t of tickets) {
     const summary = el("summary", {},
@@ -435,7 +617,7 @@ document.getElementById("chart-caption").textContent =
         el("div", {}, `Verdict: ${verdictText(v)} `, t.early && !v.correct ? el("span", { class: "meta" }, "opened before any answer") : mark(v.correct, v.correct ? "right" : "wrong"),
           el("span", { class: "meta" }, ` · ${k(v.tokens)} tokens · ${usd(v.cost, 4)} · ${Math.round(v.seconds)} s`)),
         grade ? el("div", { class: "why" }, `Judge: ${grade.resolution}${grade.wrong_claim ? ", wrong claim" : ""}. ${grade.why}`) : null,
-        v.reply ? el("p", { class: "reply" }, v.reply) : null);
+        v.reply ? markdown(v.reply, { class: "reply" }) : null);
       if (s !== "baseline") {
         const steps = el("ol");
         for (const r of v.runs) {
@@ -465,19 +647,20 @@ document.getElementById("chart-caption").textContent =
 (function notes() {
   const list = document.getElementById("notes");
   [
-    "Tickets: uv issues in date order, each shown to the agents as it read when it was opened (its title and text then, no comments). A repeat is one the maintainers closed as a duplicate of an earlier ticket in the stream; a first report is the issue they pointed to; an unrelated issue is one no earlier ticket covers.",
-    "Each agent is a headless Claude Code run in an empty folder with only its role's Meko tools, so its tokens are its own work (including Claude Code's own system prompt). Prices are API prices for Claude Haiku 5.5, prompt caching included.",
-    "Cold and warm crews run the same agents on the same docs; only the cold crew never looks up or saves a learning. A learning is saved only from the maintainers' real reply, when that reply came, and updated when they answered again: the human decision.",
-    "The stuffed prompt is one call per ticket with all uv docs (about 207k tokens) and every earlier ticket's opening and maintainer replies. It grows by about 330 tokens per earlier ticket.",
-    "The judge (the same model) grades the three drafts blind, in a shuffled order per ticket, against everything the maintainers said on the issue and, for a repeat, on the issue it duplicates, their later replies included.",
-    "The docs are today's, not the docs as they were when each issue was opened; every system gets the same docs.",
+    "Tickets: uv issues in date order. The crew with memory saw each one as it read when it was opened: its title and text then, no comments. The crew without memory and the one prompt, recorded for the first version, saw 9 issues under titles they got later. The titles on this page are today's. A repeat is an issue the maintainers closed as a duplicate of an earlier ticket in the stream; a first report is the issue they pointed to; an unrelated issue is one no earlier ticket covers.",
+    "Each agent is a headless Claude Code run in an empty folder with only its role's Meko tools, so its tokens are its own work (including Claude Code's own system prompt). Prices are API prices for Claude Haiku 5.5, prompt caching included. Time is the agents' time, one after another.",
+    "The crews with and without memory run the same agents on the same docs. Without memory no learning is looked up or saved; its triage and solver never see a maintainer's reply, its reviewer read the ticket's own replies whatever their date, which touches only its token count. With memory, a learning is saved only from the maintainers' real reply, when that reply came, and updated when they answered again: the human decision.",
+    "The one prompt is one call per ticket with all uv docs (about 207k tokens) and every earlier ticket's opening and maintainer replies. It grows by about 330 tokens per earlier ticket. 6 of its 36 calls took a third turn, which sends the prompt again; without them it costs 4.7 times the tokens of the crew with memory, not 5.5.",
+    "The judge (the same model) grades the three drafts blind, in a shuffled order per ticket, against the maintainers' replies among the first 30 comments of the issue and, for a repeat, of the issue it duplicates, whatever their date. 10 of the 17 repeats point to an issue with more comments than that; for 6 of them the maintainers wrote more further down, which neither the memory nor the judge has.",
+    "A reply that names a feature shipped later counts as not matching, although it can be right today: the docs are today's, and four of the learned issues have since been closed as completed. So \"matching\" and \"wrong claims\" measure agreement with what the maintainers wrote then.",
+    "The memory you load at setup is not the test's: learnings whose issue moved on were written again from GitHub on 2026-12-24 and carry that date. The test never reads them.",
     "What this page shows: issue numbers, titles and links from GitHub, and the agents' and the judge's own text, which may quote a line of an issue or of the uv docs (MIT or Apache-2.0). Issue bodies and maintainer replies are not copied here: open the issue on GitHub.",
   ].forEach((text) => list.append(el("li", {}, text)));
   list.append(el("li", {}, "Code, records and how to run it again: ",
     el("a", { href: "https://github.com/Fuze5k/dejafix" }, "github.com/Fuze5k/dejafix"), "."));
   list.append(el("li", {}, "Learnings to query from your own Claude or Meko: ",
     el("a", { href: "https://cloud.mekodata.ai/share/o3dxj4ex9JQNVn-Kp1Dj7w" }, "the shared datapack dejafix-uv-learnings"),
-    " (a free Meko Cloud account opens it). It holds the 22 learnings of the first version's run, later replies included."));
+    " (a free Meko Cloud account opens it). It holds the 22 learnings of the first version's run in November 2026, later replies included; some of those issues have been completed since."));
 })();
 </script>
 </body>

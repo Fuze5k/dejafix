@@ -2,7 +2,9 @@
 
 One Haiku call per ticket sees the three drafts blind (labelled A, B, C in a per-ticket random order)
 with the maintainers' replies on the issue and, for a repeat, on the issue it duplicates. The judge alone sees
-everything the maintainers ever said, later replies included: the same yardstick for every system.
+replies written after the ticket: the same yardstick for every system. It reads what the crew's cache holds, the
+replies among an issue's first 30 comments, up to 3,000 characters; what the maintainers wrote further down is in
+neither. So a reply that names a feature the maintainers shipped later counts as not matching.
 
 Usage: uv run python -m dejafix.judge --cold results/cold.jsonl --warm results/v2-warm-local.jsonl \\
     --baseline results/baseline.jsonl --max-tokens 285000

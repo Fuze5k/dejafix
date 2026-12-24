@@ -74,8 +74,8 @@ def ticket_text(issue: dict[str, Any]) -> str:
 
 
 def maintainer_replies(issue: dict[str, Any], until: str | None) -> list[str]:
-    """What the uv maintainers had said on the issue by `until`, in order. `None` means everything they ever
-    said, later replies included: only the judge may ask for that, never the crew."""
+    """What the uv maintainers had said on the issue by `until`, in order. `None` means whatever its date, among the
+    first 30 comments that `fetch_issues` keeps: only the judge may ask for that, never the crew."""
     return [
         (c["body"] or "").strip()
         for c in issue["comments"]["nodes"]

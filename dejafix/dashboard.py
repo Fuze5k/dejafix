@@ -1,11 +1,13 @@
-"""Build the static dashboard of the recorded runs: one HTML file with the data embedded.
+"""Build the static page of the recorded runs: one HTML file with the data embedded.
 
-It compares the cold crew, the warm crew and the context-stuffing baseline on the same tickets, shows
-every ticket's trace (each agent's Meko calls, reasoning and plan), and which learning a repeat reused: whose
-answer it holds and when the maintainers gave it.
+First the triage command at work, on issues the crew had never seen. Then the test: the first report of a problem
+against a repeat of it, the cold crew, the warm crew and the context-stuffing baseline on the same tickets, every
+ticket's trace (each agent's Meko calls, reasoning and plan), which learning a repeat reused (whose answer it holds and
+when the maintainers gave it), and what the crew learns from a repeat it missed.
 
 Usage: uv run python -m dejafix.dashboard --cold results/cold.jsonl --warm results/v2-warm-local.jsonl \\
-    --baseline results/baseline.jsonl --judge results/v2-judge-local.jsonl --out docs/index.html
+    --baseline results/baseline.jsonl --judge results/v2-judge-local.jsonl --desk results/v2-desk.jsonl \\
+    --cloud results/v2-warm-cloud.jsonl --out docs/index.html
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from typing import Any
 from dejafix.judge import SYSTEMS, load_records
 from dejafix.load_docs import DOCS_REF
 from dejafix.memory import saved_learnings
-from dejafix.numbers import early_repeats
+from dejafix.numbers import cost_of, early_repeats
 from dejafix.replay import all_runs
 from dejafix.tickets import load_pool, load_stream
 
@@ -60,6 +62,9 @@ def system_view(record: dict[str, Any] | None, system: str) -> dict[str, Any] | 
         "tokens": sum(r["tokens"] for r in runs),
         "cost": sum(r["cost_usd"] for r in runs),
         "seconds": sum(r["seconds"] for r in runs),
+        "turns": sum(r["turns"] for r in runs),
+        # The ticket itself, without the later runs that kept its learning up to date.
+        "own": {k: sum(r[k] for r in record["runs"]) for k in ("tokens", "seconds")},
         "meko_calls": sum(r["tool_calls"] for r in runs),
         "reply": record.get("reply"),
         "runs": [run_view(r) for r in runs],
@@ -73,7 +78,44 @@ def system_view(record: dict[str, Any] | None, system: str) -> dict[str, Any] | 
     return view
 
 
-def build(paths: dict[str, Path], meko: str, note: str) -> dict[str, Any]:
+def loop_view(record: dict[str, Any]) -> dict[str, Any]:
+    """A repeat the crew missed on Meko Cloud: its searches before and after the maintainers' correction was learned,
+    as places among the hits and as Meko's own rating (`selflearning_verify`)."""
+    shortfall = record["shortfall"]
+    ratings = {c["query"]: c for c in shortfall.get("selflearning", []) if c.get("logged")}
+    return {
+        "ticket": record["ticket"],
+        "canonical": shortfall["canonical"],
+        "why": record["runs"][0]["answer"].get("reasoning"),
+        "searches": [
+            {"query": query, "before": before, "after": after}
+            | (
+                {"rated": [ratings[query]["band_before"], ratings[query]["verify"]["after"]["band"]]}
+                if query in ratings
+                else {}
+            )
+            for query, before, after in zip(
+                shortfall["queries"], shortfall["rank_before"], shortfall["rank_after"], strict=True
+            )
+        ],
+    }
+
+
+def cloud_view(records: dict[int, dict[str, Any]], common: list[int], early: list[int]) -> dict[str, Any]:
+    """The Meko Cloud run in the few numbers the page gives of it, on the same tickets."""
+    timely = [n for n in common if n not in early]
+    repeats = [n for n, r in records.items() if r["stream_role"] == "repeat" and n not in early]
+    every = cost_of(records, common)
+    return {
+        "right": f"{sum(records[n]['correct'] for n in timely)} of {len(timely)}",
+        "repeats_named": f"{sum(records[n]['exact'] for n in repeats)}/{len(repeats)}",
+        "tokens": every["tokens"],
+        "seconds": every["seconds"],
+        "repeat_tokens": cost_of(records, [n for n in repeats if n in common])["tokens"],
+    }
+
+
+def build(paths: dict[str, Path], meko: str, note: str, video: str) -> dict[str, Any]:
     records = {system: load_records(paths[system]) for system in SYSTEMS}
     judged = load_records(paths["judge"]) if paths.get("judge") else {}
     pool = load_pool()
@@ -100,7 +142,16 @@ def build(paths: dict[str, Path], meko: str, note: str) -> dict[str, Any]:
             for used in (records["warm"].get(number) or {}).get("learnings_used", [])
         ]
         tickets.append(row)
+    desk = load_records(paths["desk"]).values() if paths.get("desk") else []
+    cloud = load_records(paths["cloud"])
+    common = [n for n in cloud if all(n in records[system] for system in SYSTEMS)]
     return {
+        "desk": [
+            record | {"url": f"https://github.com/astral-sh/uv/issues/{record['ticket']}"} for record in desk
+        ],
+        "loops": [loop_view(record) for record in cloud.values() if record.get("shortfall")],
+        "cloud": cloud_view(cloud, common, early),
+        "video": video,
         "repo": "astral-sh/uv",
         "docs_ref": DOCS_REF,
         "model": "Claude Haiku 5.5 (headless Claude Code)",
@@ -113,8 +164,13 @@ def build(paths: dict[str, Path], meko: str, note: str) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    for name in (*SYSTEMS, "judge"):
-        parser.add_argument(f"--{name}", type=Path, required=name != "judge")
+    for name in (*SYSTEMS, "cloud"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    for name in ("judge", "desk"):
+        parser.add_argument(f"--{name}", type=Path)
+    parser.add_argument(
+        "--video", default="", help="the demo video's address, linked under the recorded runs"
+    )
     parser.add_argument("--out", type=Path, default=Path("docs/index.html"))
     parser.add_argument(
         "--meko", default="Meko 1.20261116.0, local", help="where the runs' Meko ran, as shown"
@@ -123,7 +179,8 @@ def main() -> None:
         "--note", default="", help="a sentence under the chart, e.g. where each run's Meko ran"
     )
     args = parser.parse_args()
-    data = build({name: getattr(args, name) for name in (*SYSTEMS, "judge")}, args.meko, args.note)
+    paths = {name: getattr(args, name) for name in (*SYSTEMS, "judge", "desk", "cloud")}
+    data = build(paths, args.meko, args.note, args.video)
     # Inside <script>: "</" would end the element early; issue titles and replies are untrusted text.
     embedded = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     args.out.parent.mkdir(parents=True, exist_ok=True)

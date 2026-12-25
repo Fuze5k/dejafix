@@ -340,7 +340,7 @@ function stats(system, rows) {
   document.getElementById("desk-note").textContent =
     `Recorded runs of ${runs[0].recorded_at.slice(0, 10)}, not a live service. These ${runs.length} issues are all that the uv ` +
     "maintainers closed as duplicates of an issue in our test and that the test did not use. The agents saw the issue's title and " +
-    "text and the shared memory, never the replies on GitHub. The maintainer's part was typed by our recording script, not by a person.";
+    "text and the shared memory, never the replies on GitHub. The maintainer's part in these runs is scripted.";
   const tabs = document.getElementById("desk-tabs"), panel = document.getElementById("desk");
   const sum = (r, key) => r.runs.reduce((total, run) => total + run[key], 0);
   function show(index) {
@@ -398,8 +398,8 @@ function stats(system, rows) {
   document.getElementById("desk-how").append(
     "The four were run one after another in one datapack that started with the test's 22 learnings, brought up to date with GitHub. " +
     "An earlier trial of the same four, on the test's own memory, recognised three; it answered uv#13632 from the docs. " +
-    `The replies to ${runs.filter((r) => r.resumed_at).map((r) => `uv#${r.ticket}`).join(", ")} are second versions. The first ones, which our ` +
-    "script had approved, said that the issue stays open or that a maintainer must still confirm its status. Now the solver and the reviewer are " +
+    `The replies to ${runs.filter((r) => r.resumed_at).map((r) => `uv#${r.ticket}`).join(", ")} are second versions. The first ones ` +
+    "said that the issue stays open or that a maintainer must still confirm its status. Now the solver and the reviewer are " +
     "told that a known issue is closed as a duplicate, and the replies were written again about 40 minutes later from the same searches and verdicts. ",
     ...(DATA.video ? [el("a", { href: DATA.video }, "Two of these runs in the demo video"), "."] : []));
   document.getElementById("desk-cmd").textContent =

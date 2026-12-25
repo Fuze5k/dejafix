@@ -49,11 +49,11 @@ stopped halfway goes on with `--resume runs/<its folder>` and does not repeat th
 learned; the test below does not use them. We ran the command on all four, one after another in one datapack
 (`results/v2-desk.jsonl`): it named the issue the maintainers had named all four times. In an earlier trial, on the
 test's own memory, it recognised three and answered the fourth, uv#13632, from the docs (`results/v2-unseen.jsonl`).
-In the recorded session the maintainer's part was typed by a script, not by a person: one draft was corrected with what
+In the recorded session the maintainer's part is scripted: one draft was corrected with what
 the uv maintainers had replied, one was sent back for a redraft, three replies were approved. One run, uv#17107, took
 114k tokens, because an agent's first answer broke its format and the CLI's retries failed too, so it ran again.
 
-Three of the replies in that record are second versions. The first ones, which our script had approved, told the user that
+Three of the replies in that record are second versions. The first ones told the user that
 the issue stays open (uv#17107, uv#23227) or that a maintainer must still confirm its status (uv#18063); a maintainer
 closes such an issue. The command now tells the solver and the reviewer that a known issue is closed as a duplicate, and
 we resumed the three triages with that, about 40 minutes later, in a fresh datapack with the same learnings: the searches,
